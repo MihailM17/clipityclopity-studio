@@ -8,17 +8,17 @@ const S = {
   current: null, playing: false, exporting: false,
 };
 
-/* ---------- caption templates ---------- */
+/* ---------- caption templates (full Cyrillic + Latin bundled fonts) ---------- */
 const TEMPLATES = {
   hustle:    { name: 'Hustle',      font: '900 {s}px Montserrat, sans-serif', per: 3, upper: true, stroke: 0.2, shadow: 0.06, entry: 'pop', activeColor: true, activeScale: 0.1, altKw: true, hi: '#ffd600', hi2: '#2bff88' },
-  bounce:    { name: 'Bounce',      font: '400 {s}px "Luckiest Guy", sans-serif', per: 2, upper: true, stroke: 0.24, shadow: 0.09, entry: 'pop', activeColor: true, activeScale: 0.16, tilt: true, altKw: true, kwScale: 0.1, scale: 1.12, hi: '#ffe600', hi2: '#39ff6a' },
-  highlight: { name: 'Highlighter', font: '400 {s}px "Archivo Black", sans-serif', per: 3, upper: true, stroke: 0.13, entry: 'pop', box: true, boxText: '#000', activeScale: 0.06, hi: '#a6ff00', hi2: '#ff6a3d' },
-  neon:      { name: 'Neon',        font: '800 {s}px Poppins, sans-serif', per: 3, upper: false, glow: true, activeColor: true, entry: 'fade', shadow: 0.03, activeScale: 0.06, hi: '#00e5ff', hi2: '#ff3df0' },
-  deepdive:  { name: 'Deep Dive',   font: '700 {s}px Poppins, sans-serif', per: 6, upper: false, lower: true, dim: true, activeColor: true, shadow: 0.05, entry: 'slide', scale: 0.86, lh: 1.22, hi: '#6ef3ff', hi2: '#ffd23f' },
+  bounce:    { name: 'Bounce',      font: '400 {s}px "Russo One", Montserrat, sans-serif', per: 2, upper: true, stroke: 0.22, shadow: 0.09, entry: 'pop', activeColor: true, activeScale: 0.15, tilt: true, altKw: true, kwScale: 0.08, scale: 1.02, hi: '#ffe600', hi2: '#39ff6a' },
+  highlight: { name: 'Highlighter', font: '700 {s}px Oswald, Montserrat, sans-serif', per: 3, upper: true, stroke: 0.13, entry: 'pop', box: true, boxText: '#000', activeScale: 0.06, scale: 1.12, hi: '#a6ff00', hi2: '#ff6a3d' },
+  neon:      { name: 'Neon',        font: '800 {s}px Manrope, Inter, sans-serif', per: 3, upper: false, glow: true, activeColor: true, entry: 'fade', shadow: 0.03, activeScale: 0.06, hi: '#00e5ff', hi2: '#ff3df0' },
+  deepdive:  { name: 'Deep Dive',   font: '700 {s}px Manrope, Inter, sans-serif', per: 6, upper: false, lower: true, dim: true, activeColor: true, shadow: 0.05, entry: 'slide', scale: 0.86, lh: 1.22, hi: '#6ef3ff', hi2: '#ffd23f' },
   karaoke:   { name: 'Karaoke',     font: '800 {s}px Montserrat, sans-serif', per: 5, upper: false, wipe: true, stroke: 0.16, entry: 'fade', scale: 0.9, hi: '#19e08a', hi2: '#ffd23f' },
-  cinema:    { name: 'Cinema',      font: '400 {s}px "Bebas Neue", sans-serif', per: 3, upper: true, reveal: true, spacing: 0.04, shadow: 0.08, entry: 'none', scale: 1.35, lh: 1.0, hi: '#ffcc33', hi2: '#ff5a36' },
-  marker:    { name: 'Marker',      font: '400 {s}px "Permanent Marker", sans-serif', per: 3, upper: false, stroke: 0.14, underline: true, entry: 'pop', activeScale: 0.08, hi: '#ffe14d', hi2: '#ff4d6d' },
-  clean:     { name: 'Clean',       font: '700 {s}px Figtree, sans-serif', per: 7, upper: false, pill: 'rgba(0,0,0,.62)', activeColor: true, entry: 'fade', scale: 0.78, lh: 1.3, hi: '#ffe14d', hi2: '#7dffb2' },
+  cinema:    { name: 'Cinema',      font: '700 {s}px Oswald, sans-serif', per: 3, upper: true, reveal: true, spacing: 0.04, shadow: 0.08, entry: 'none', scale: 1.28, lh: 1.02, hi: '#ffcc33', hi2: '#ff5a36' },
+  marker:    { name: 'Marker',      font: '700 {s}px Caveat, Manrope, sans-serif', per: 3, upper: false, stroke: 0.14, underline: true, entry: 'pop', activeScale: 0.08, scale: 1.18, hi: '#ffe14d', hi2: '#ff4d6d' },
+  clean:     { name: 'Clean',       font: '700 {s}px Inter, sans-serif', per: 7, upper: false, pill: 'rgba(0,0,0,.62)', activeColor: true, entry: 'fade', scale: 0.78, lh: 1.3, hi: '#ffe14d', hi2: '#7dffb2' },
 };
 const tplSel = $('tpl');
 tplSel.innerHTML = Object.entries(TEMPLATES).map(([k, t]) => `<option value="${k}">${t.name}</option>`).join('');
@@ -402,10 +402,14 @@ async function aiClips() {
   const [lo, hi] = lengthRange(), n = wantedCount();
   const lines = S.segments.map((s) => `[${s.s.toFixed(1)}-${s.e.toFixed(1)}] ${s.text}`).join('\n');
   const focus = $('prompt').value.trim();
+  const langName = $('lang')?.value || 'bulgarian';
+  const langRule = langName === 'bulgarian'
+    ? '- IMPORTANT: This video is in Bulgarian. Write title, hook_text, why, caption, hashtags, and evidence in natural Bulgarian (Cyrillic). Copy keywords and emojis[].word verbatim in Cyrillic from the transcript.\n'
+    : `- Write title, hook_text, why, caption, and hashtags in the same language as the transcript (${langName}).\n`;
   const prompt = `You are the clip-selection engine of a short-form video tool (like OpusClip). From the timestamped transcript of a ${fmt(S.duration)} ${$('genre').value === 'auto' ? '' : $('genre').value + ' '}video, choose the ${n} best standalone moments to post as TikTok / Reels / Shorts.
 
 Rules:
-- Each clip must be between ${lo} and ${hi} seconds long and make sense on its own with no prior context.
+${langRule}- Each clip must be between ${lo} and ${hi} seconds long and make sense on its own with no prior context.
 - Start exactly on a strong hook (a bold claim, question, surprising fact, conflict, or emotional line) — never mid-thought. End on a payoff or punchline, not mid-sentence.
 - Use only timestamps that exist in the transcript (start = a line's start time, end = a line's end time).
 - Clips must not overlap. Prefer variety of topics.
@@ -476,10 +480,13 @@ function localClips(range) {
     j = Math.min(j, segs.length - 1);
     const dur = segs[j].e - segs[i].s; if (dur < lo * 0.7) continue;
     const first = segs[i].text;
-    const hook = clamp(45 + (first.match(HOOK_WORDS) || []).length * 12 + (/\?/.test(first) ? 12 : 0) + (/\d/.test(first) ? 8 : 0), 0, 99);
+    const bgHooksFirst = window.ClipmintBG ? window.ClipmintBG.countBgHooks(first) : 0;
+    const bgHooksAll = window.ClipmintBG ? window.ClipmintBG.countBgHooks(txt) : 0;
+    const peakBonus = segs[i].peak ? 10 : 0;
+    const hook = clamp(45 + ((first.match(HOOK_WORDS) || []).length + bgHooksFirst) * 12 + (/\?/.test(first) ? 12 : 0) + (/\d/.test(first) ? 8 : 0) + peakBonus, 0, 99);
     const words = txt.split(/\s+/).length, wps = words / dur;
     const flow = clamp(40 + Math.min(45, wps * 16) - (txt.match(/\b(um|uh)\b/gi) || []).length * 4, 0, 99);
-    const value = clamp(45 + (txt.match(HOOK_WORDS) || []).length * 5 + (txt.match(/\d+/g) || []).length * 3, 0, 99);
+    const value = clamp(45 + ((txt.match(HOOK_WORDS) || []).length + bgHooksAll) * 5 + (txt.match(/\d+/g) || []).length * 3, 0, 99);
     const trend = clamp(50 + (/\byou\b/i.test(first) ? 12 : 0) + (dur < 45 ? 10 : 0), 0, 99);
     const score = Math.round(hook * .35 + value * .3 + flow * .2 + trend * .15);
     cand.push({ start: segs[i].s, end: segs[j].e + 0.2, score, sub: { Hook: hook, Flow: Math.round(flow), Value: value, Trend: trend }, first });
@@ -504,11 +511,14 @@ function autoStyle(c) {
   if (c.kw && c.kw.length) return;
   const ws = S.words.filter((w) => w.s >= c.start && w.e <= c.end).map((w) => w.w);
   const kws = new Set(), emo = [];
+  const BG = window.ClipmintBG;
   for (const w of ws) {
-    const n = w.toLowerCase().replace(/[^a-z0-9']/g, '');
+    const n = BG ? BG.normalizeWord(w) : w.toLowerCase().replace(/[^\p{L}\p{N}']/gu, '');
     if (!n) continue;
-    if (HOOK_ONE.test(n) || /^\d/.test(n) || (n.length >= 9)) kws.add(n);
-    if (EMOJI[n] && emo.length < 4 && !emo.some((e) => e.word === n)) emo.push({ word: n, emoji: EMOJI[n] });
+    const isHook = HOOK_ONE.test(n) || (BG && BG.isBgHookWord(n));
+    if (isHook || /^\d/.test(n) || (n.length >= 9)) kws.add(n);
+    const em = EMOJI[n] || (BG && BG.matchBgEmoji(n));
+    if (em && emo.length < 4 && !emo.some((e) => e.word === n)) emo.push({ word: n, emoji: em });
   }
   c.kw = [...kws].slice(0, 10); c.emo = emo;
 }
@@ -531,7 +541,8 @@ function finishClip(c, i) {
 function showResults() {
   $('work').hidden = true; $('results').hidden = false; $('newBtn').hidden = false;
   const avg = S.clips.reduce((a, c) => a + c.score, 0) / Math.max(1, S.clips.length);
-  $('rTitle').textContent = `${S.clips.length} clip${S.clips.length === 1 ? '' : 's'} from ${S.file.name.replace(/\.[^.]+$/, '')}`;
+  const titleBase = S.projectTitle || (S.file?.name || 'video').replace(/\.[^.]+$/, '');
+  $('rTitle').textContent = `${S.clips.length} clip${S.clips.length === 1 ? '' : 's'} from ${titleBase}`;
   $('rSub').textContent = `Source ${fmt(S.duration)} · average virality ${avg.toFixed(0)} · ${sampleFn ? 'picked and scored by Claude' : 'scored locally'}`;
   renderGrid();
 }
@@ -657,13 +668,18 @@ async function trackClip(c, f) {
   c.faces2 = n ? two / n : 0;
   // primary subject path
   let last = 0.5; const raw = samples.map((s) => { const v = c.trackSrc === 'face' ? (s.faces[0]?.x ?? null) : s.mx; if (v != null) last = v; return { t: s.t, x: v ?? last, y: s.faces[0]?.y ?? 0.4 }; });
-  // smooth with dead zone + snap on camera cuts
-  const sm = []; let cur = raw[0]?.x ?? 0.5, cy = raw[0]?.y ?? 0.4;
+  // smooth with dead zone + snap cleanly on detected hard scene cuts (no sliding across cuts!)
+  const cuts = S.sceneCuts || [];
+  const hasCutBetween = (t0, t1) => cuts.some((ct) => ct > t0 && ct <= t1);
+  const sm = []; let cur = raw[0]?.x ?? 0.5, cy = raw[0]?.y ?? 0.4, prevT = raw[0]?.t ?? 0;
   for (const r of raw) {
+    const isCut = hasCutBetween(prevT, r.t);
     const d = r.x - cur;
-    if (Math.abs(d) > 0.22) cur = r.x; else if (Math.abs(d) > 0.03) cur += d * 0.45;
-    cy += (r.y - cy) * 0.4;
-    sm.push({ t: r.t, x: cur, y: cy });
+    if (isCut || Math.abs(d) > 0.22) { cur = r.x; cy = r.y; }
+    else if (Math.abs(d) > 0.03) { cur += d * 0.45; cy += (r.y - cy) * 0.4; }
+    else { cy += (r.y - cy) * 0.4; }
+    sm.push({ t: r.t, x: cur, y: cy, cut: isCut });
+    prevT = r.t;
   }
   // split-screen faces (left person top, right person bottom)
   const pairs = samples.map((s) => s.faces.length >= 2 ? [s.faces[0], s.faces[1]].sort((a, b) => a.x - b.x) : null);
@@ -695,6 +711,13 @@ function trackAt(arr, t, key) {
   let i = 0; while (i < arr.length - 1 && arr[i + 1].t <= t) i++;
   const a = arr[i], b = arr[Math.min(arr.length - 1, i + 1)];
   if (b === a || b.t === a.t) return a[key];
+  // Never interpolate across a hard scene cut — snap cleanly instead
+  const cuts = S.sceneCuts || [];
+  const cutCrossed = b.cut || cuts.some((ct) => ct > a.t && ct <= b.t);
+  if (cutCrossed) {
+    const cutT = cuts.find((ct) => ct > a.t && ct <= b.t) ?? (a.t + b.t) * 0.5;
+    return t < cutT ? a[key] : b[key];
+  }
   const k = clamp((t - a.t) / (b.t - a.t), 0, 1); return a[key] + (b[key] - a[key]) * k;
 }
 
@@ -889,6 +912,34 @@ function drawFrame(ctx, v, c, t, W, H, opt = {}) {
     ctx.fillStyle = 'rgba(255,255,255,.25)'; ctx.fillRect(0, H - bh, W, bh);
     ctx.fillStyle = o.hi; ctx.fillRect(0, H - bh, W * p, bh);
   }
+  // Preview-only TikTok / Reels / Shorts Safe-Zone ghost overlay (NEVER burned into exports)
+  if (opt.preview && S.safeZone && c.o.aspect === '9:16') {
+    drawSafeZones(ctx, W, H);
+  }
+}
+
+function drawSafeZones(ctx, W, H) {
+  ctx.save();
+  // Danger zones covered by TikTok / Reels / Shorts UI
+  ctx.fillStyle = 'rgba(239, 68, 68, 0.22)';
+  ctx.fillRect(0, 0, W, H * 0.11);                        // Top status + Following/For You tabs
+  ctx.fillRect(0, H * 0.80, W, H * 0.20);                 // Bottom username, caption & audio bar
+  ctx.fillRect(W * 0.83, H * 0.45, W * 0.17, H * 0.35);   // Right-side Like / Comment / Share icons
+  // Safe area green dashed box
+  ctx.strokeStyle = 'rgba(18, 183, 106, 0.85)';
+  ctx.lineWidth = Math.max(2, W * 0.003);
+  ctx.setLineDash([10, 8]);
+  ctx.strokeRect(W * 0.06, H * 0.12, W * 0.76, H * 0.67);
+  ctx.setLineDash([]);
+  // Labels
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+  ctx.font = `600 ${Math.round(W * 0.026)}px Inter, sans-serif`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText('TOP UI / NOTCH', W * 0.5, H * 0.055);
+  ctx.fillText('TIKTOK / REELS CAPTION & AUDIO BAR', W * 0.5, H * 0.90);
+  ctx.fillStyle = 'rgba(18, 183, 106, 0.95)';
+  ctx.fillText('SAFE ZONE', W * 0.44, H * 0.145);
+  ctx.restore();
 }
 
 function drawHook(ctx, c, dt, W, H) {
@@ -897,12 +948,13 @@ function drawHook(ctx, c, dt, W, H) {
   const size = Math.round(W * 0.062);
   ctx.save();
   ctx.globalAlpha = clamp(dt / 0.12, 0, 1) * k;
-  ctx.font = `400 ${size}px "Archivo Black", Poppins, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  const txt = c.hookText.toUpperCase();
+  ctx.font = `700 ${size}px Oswald, Montserrat, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  const txt = window.ClipmintBG ? window.ClipmintBG.upperLocale(c.hookText, $('lang')?.value) : c.hookText.toUpperCase();
   const lines = wrap(ctx, txt, W * 0.78);
   const lh = size * 1.18, boxH = lines.length * lh + size * 0.9, y0 = H * 0.13;
   let maxW = 0; lines.forEach((l) => maxW = Math.max(maxW, ctx.measureText(l).width));
-  ctx.translate(W / 2, y0 + boxH / 2); ctx.rotate(-0.025); ctx.scale(sc, sc);
+  const fit = maxW > W * 0.82 ? (W * 0.82) / maxW : 1;
+  ctx.translate(W / 2, y0 + boxH / 2); ctx.rotate(-0.025); ctx.scale(sc * fit, sc * fit);
   ctx.shadowColor = 'rgba(0,0,0,.35)'; ctx.shadowBlur = size * 0.5; ctx.shadowOffsetY = size * 0.15;
   ctx.fillStyle = '#ffffff'; roundRect(ctx, -maxW / 2 - size * 0.7, -boxH / 2, maxW + size * 1.4, boxH, size * 0.4); ctx.fill();
   ctx.shadowColor = 'transparent';
@@ -926,7 +978,7 @@ function clipWords(c) {
   for (const w of S.words) {
     if (w.e <= c.start || w.s >= c.end) continue;
     let txt = c.edits[w.id] != null ? c.edits[w.id] : w.w;
-    if (c.o.filler && FILLER.test(txt)) continue;
+    if (c.o.filler && (window.ClipmintBG ? window.ClipmintBG.isFillerWord(txt, $('lang')?.value) : FILLER.test(txt))) continue;
     if (!txt) continue;
     const n = norm(txt);
     const o = { id: w.id, w: txt, s: w.s, e: w.e, kw: c.o.keywords && (kw.has(n) || /^\$?\d[\d,.%]*$/.test(n)) };
@@ -963,12 +1015,15 @@ function renderGroup(ctx, T, o, g, t, W, H, cy) {
   ctx.font = T.font.replace('{s}', size);
   if ('letterSpacing' in ctx) ctx.letterSpacing = T.spacing ? `${size * T.spacing}px` : '0px';
   ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round'; ctx.miterLimit = 2;
-  const cs = o.upper ? (s) => s.toUpperCase() : T.lower ? (s) => s.toLowerCase() : (s) => s;
+  const cs = o.upper ? (s) => (window.ClipmintBG ? window.ClipmintBG.upperLocale(s, $('lang')?.value) : s.toUpperCase()) : T.lower ? (s) => s.toLowerCase() : (s) => s;
   const toks = g.ws.map((w) => ({ ...w, txt: cs(w.w) }));
   const space = Math.max(ctx.measureText(' ').width, size * 0.28) + size * (T.activeScale || 0) * 1.3, maxW = W * 0.84;
   const lines = []; let line = [], lw = 0;
   for (const tk of toks) { tk.mw = ctx.measureText(tk.txt).width; if (lw + tk.mw > maxW && line.length) { lines.push({ toks: line, w: lw - space }); line = []; lw = 0; } line.push(tk); lw += tk.mw + space; }
   if (line.length) lines.push({ toks: line, w: lw - space });
+  // Audit fix #9: Long uppercase Cyrillic words (e.g. ПРЕДИЗВИКАТЕЛСТВО) auto-fit inside 9:16 safe margins
+  const widestLine = lines.reduce((m, l) => Math.max(m, l.w), 0);
+  const fitScale = widestLine > maxW ? maxW / widestLine : 1;
   const lh = size * (T.lh || 1.2);
   // group entrance
   const ge = (t - g.s) / 0.22;
@@ -976,7 +1031,7 @@ function renderGroup(ctx, T, o, g, t, W, H, cy) {
   if (T.entry === 'pop') gScale = 0.75 + 0.25 * easeOutBack(ge);
   if (T.entry === 'slide') { gDy = (1 - easeOut(ge)) * size * 0.6; gAlpha = clamp(ge * 1.4, 0, 1); }
   if (T.entry === 'fade') gAlpha = clamp(ge * 1.5, 0, 1);
-  ctx.translate(W / 2, cy); ctx.rotate(tilt); ctx.scale(gScale, gScale); ctx.translate(-W / 2, -cy + gDy);
+  ctx.translate(W / 2, cy); ctx.rotate(tilt); ctx.scale(gScale * fitScale, gScale * fitScale); ctx.translate(-W / 2, -cy + gDy);
   ctx.globalAlpha = gAlpha;
   let y = cy - (lines.length - 1) * lh / 2;
   if (T.pill) {
@@ -1406,6 +1461,10 @@ const nextFrame = () => new Promise((r) => vP.requestVideoFrameCallback ? vP.req
 async function exportClip(batch) {
   const c = S.current; if (!c || S.exporting) return null;
   stopPlay();
+  if (window.ClipmintStudioBridge?.isAvailable?.()) {
+    try { return await window.ClipmintStudioBridge.exportClip(c, batch); }
+    catch (e) { console.warn('[clipmint] Rust hardware export failed, falling back:', e); S.exporting = false; S.offline = false; }
+  }
   if (await hqSupported(c)) {
     try { const r = await exportHQ(c, batch); if (r && r.aborted) return null; if (r) return r; }
     catch (e) { console.warn('[clipmint] frame-perfect export failed, using real-time export:', e); S.exporting = false; S.offline = false; }
@@ -1650,13 +1709,17 @@ $('eSave').onclick = async () => {
   catch (e) { $('eSaveNote').textContent = e?.code === 'declined' ? 'Save cancelled.' : 'Could not save: ' + (e?.message || e?.code || e); }
 };
 
-// captions file (SRT, saved as .txt since that is what the save dialog accepts)
+// captions file (UTF-8 Cyrillic SRT directly to ~/Downloads/Clipmint when Rust daemon is active)
 $('eSrt').onclick = async () => {
   const c = S.current;
   const ts = (s) => { s = Math.max(0, s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = Math.floor(s % 60), ms = Math.floor((s % 1) * 1000); return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(x).padStart(2, '0')},${String(ms).padStart(3, '0')}`; };
   const srt = groupsFor(c).map((g, i) => `${i + 1}\n${ts(g.s - c.start)} --> ${ts(g.e - c.start)}\n${g.ws.map((w) => w.w).join(' ')}\n`).join('\n');
   try { await navigator.clipboard.writeText(srt); } catch {}
-  if (downloads) { try { await downloads.save({ filename: (lastName.replace(/\.\w+$/, '') || 'captions') + '.srt.txt', data: srt }); } catch {} }
+  if (window.ClipmintStudioBridge?.isAvailable?.()) {
+    const saved = await window.ClipmintStudioBridge.saveSrt(c.title || 'captions', srt);
+    if (saved?.ok) { $('eSrt').textContent = 'SRT saved'; window.CM?.toast(`Saved ${saved.name} to Downloads › Clipmint`, 'ok'); setTimeout(() => $('eSrt').textContent = 'Captions file', 1600); return; }
+  }
+  if (downloads) { try { await downloads.save({ filename: (lastName.replace(/\.\w+$/, '') || 'captions') + '.srt', data: '\uFEFF' + srt }); } catch {} }
   $('eSrt').textContent = 'SRT copied'; window.CM?.toast('Captions copied as SRT'); setTimeout(() => $('eSrt').textContent = 'Captions file', 1600);
 };
 
@@ -1664,7 +1727,8 @@ function alertBox(msg) { $('eExp').hidden = false; $('eExpTxt').textContent = ms
 
 addEventListener('claude:export', (e) => e.detail.setRows?.('#grid', S.clips.map((c) => ({ Title: c.title, Start: fmt(c.start), End: fmt(c.end), Virality: c.score, Why: c.why }))));
 
-['400 40px "Luckiest Guy"', '900 40px Montserrat', '800 40px Montserrat', '400 40px Anton', '400 40px Bangers', '400 40px "Archivo Black"', '800 40px Poppins', '700 40px Poppins', '400 40px "Bebas Neue"', '400 40px "Permanent Marker"'].forEach((f) => document.fonts?.load(f).catch(() => {}));
+// Preload both Cyrillic and Latin font subsets before any canvas draw (critical for Zen/Firefox!)
+['900 40px Montserrat', '800 40px Montserrat', '400 40px "Russo One"', '700 40px Oswald', '800 40px Manrope', '700 40px Manrope', '700 40px Caveat', '700 40px Inter'].forEach((f) => document.fonts?.load(f, 'България ABC 123').catch(() => {}));
 
 /* =====================================================================
    Pro features: beyond OpusClip
@@ -1672,7 +1736,7 @@ addEventListener('claude:export', (e) => e.detail.setRows?.('#grid', S.clips.map
 const toast = (m, k) => window.CM?.toast(m, k);
 
 /* ---------- transcript cache (IndexedDB): reopen the same video instantly ---------- */
-function cacheKey(f) { return `t2|${asrQuality()}|${f.name}|${f.size}|${f.lastModified}`; }
+function cacheKey(f) { return `t3|${$('lang')?.value || 'bg'}|${asrQuality()}|${f.name}|${f.size}|${f.lastModified}`; }
 // speech model choice; inside Claude only the built-in model can load (no outside downloads there)
 if (window.claude && $('asrQ')) $('asrQ').closest('label').hidden = true; // only the built-in model works inside Claude
 function asrQuality() { const v = $('asrQ')?.value || 'accurate'; return window.claude ? 'fast' : v; }
@@ -1763,7 +1827,7 @@ function drawBrand(ctx, c, t, W, H) {
     const left = c.end - t; if (left > 2.4) return;
     const k = easeOutBack((2.4 - left) / 0.4), size = Math.round(W * 0.05);
     ctx.save();
-    ctx.font = `800 ${size}px Poppins, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = `800 ${size}px Manrope, Inter, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     const tw = ctx.measureText(o.cta).width, bw = tw + size * 1.6, bh = size * 2;
     ctx.translate(W / 2, H * 0.86 + (1 - k) * H * 0.08); ctx.globalAlpha = clamp((2.4 - left) / 0.25, 0, 1);
     ctx.fillStyle = o.hi; roundRect(ctx, -bw / 2, -bh / 2, bw, bh, bh / 2); ctx.fill();
@@ -1794,6 +1858,8 @@ $('eBrandSave').onclick = () => {
 function syncExtra() {
   const c = S.current; if (!c) return; const o = c.o;
   $('eEnh').checked = o.enhance; $('eMusic').checked = o.music; $('eMusicVol').value = o.musicVol;
+  if ($('eStudioSound')) $('eStudioSound').checked = o.studioSound !== false;
+  if ($('eSafeZone')) $('eSafeZone').checked = !!S.safeZone;
   $('eMusicName').textContent = S.musicBuf ? (S.musicName || 'Music loaded') : 'No track loaded';
   $('eLogoPos').value = o.logoPos; $('eLogoSize').value = o.logoSize; $('eLogoOp').value = o.logoOp;
   $('eLogoName').textContent = o.logoId && S.logos[o.logoId] ? 'Logo on' : 'No logo';
@@ -1801,6 +1867,8 @@ function syncExtra() {
   renderBrands(); renderCoach();
 }
 bind('eEnh', (o, e) => { o.enhance = e.checked; S.current && audioSetup(S.current); }, 'change');
+if ($('eStudioSound')) bind('eStudioSound', (o, e) => { o.studioSound = e.checked; }, 'change');
+if ($('eSafeZone')) $('eSafeZone').addEventListener('change', (e) => { S.safeZone = e.target.checked; refresh(); });
 bind('eMusic', (o, e) => { o.music = e.checked; if (!S.musicBuf && e.checked) { e.checked = o.music = false; $('eMusicFile').click(); } }, 'change');
 bind('eMusicVol', (o, e) => o.musicVol = +e.value);
 bind('eLogoPos', (o, e) => o.logoPos = e.value, 'change');
@@ -1953,7 +2021,8 @@ function saveTranscriptFixes() {
     sg.text = sg.words.map((w) => w.w).join(' ');
   });
   S.clips.forEach((c) => { c._plan = null; try { drawThumb(c); } catch {} });
-  if (S.file) cachePut(cacheKey(S.file), { segments: S.segments, silences: S.silences });
+  if (S.file && !S.file._virtual) cachePut(cacheKey(S.file), { segments: S.segments, silences: S.silences });
+  window.ClipmintStudioBridge?.scheduleSave?.();
 }
 const coreOf = (t) => String(t || '').toLowerCase().replace(/^[^\p{L}\p{N}']+|[^\p{L}\p{N}']+$/gu, '');
 // replace one word everywhere it appears (keeps each spot's own punctuation and capitalisation style)
@@ -2885,10 +2954,23 @@ function renderScore(c) {
   }
   if (sampleFn) { const b = el('button', '', r?.ok ? 'Research again' : 'Research now'); b.onclick = () => researchClip(c, true).then(() => renderScore(c)); box.append(b); }
 }
-// keep the score honest as the clip is edited
+// keep the score honest as the clip is edited + auto-save edits to Rust Studio Store
 const _refresh = refresh;
-refresh = function () { _refresh(); const c = S.current; if (c && !S.playing) { clearTimeout(refresh.t); refresh.t = setTimeout(() => { scoreClip(c); renderScore(c); }, 400); } };
+refresh = function () { _refresh(); window.ClipmintStudioBridge?.scheduleSave?.(); const c = S.current; if (c && !S.playing) { clearTimeout(refresh.t); refresh.t = setTimeout(() => { scoreClip(c); renderScore(c); }, 400); } };
 const _open2 = openEditor;
 openEditor = async function (c) { await _open2(c); scoreClip(c); renderScore(c); };
+
+/* Expose clean bridge handle for studio-bridge.js (Rust daemon + live MCP sync + hardware export) */
+let _vExp = null;
+window.__CM = {
+  S, TEMPLATES, fmt, loadMedia, finishClip, scoreClip, showResults, renderGrid, drawThumb, trackAll,
+  openEditor, editPlan, drawFrame, seek, exportSize, groupsFor, srcToOut, outToSrc, segAt, renderAt,
+  vP, pv, toast,
+  getExportVideo: () => {
+    if (!_vExp) { _vExp = document.createElement('video'); _vExp.muted = true; _vExp.playsInline = true; _vExp.preload = 'auto'; }
+    if (_vExp.src !== S.url) _vExp.src = S.url;
+    return _vExp;
+  },
+};
 
 }

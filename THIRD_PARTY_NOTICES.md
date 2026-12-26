@@ -12,3 +12,8 @@ Clipmint bundles these so it runs with no downloads from other sites. Each keeps
 | [Electron](https://www.electronjs.org) | Desktop apps | MIT |
 
 Model weights in `web/packs/` are stored as base64 text parts and rebuilt in the browser by `web/packs.js`.
+
+## Additional Components in Clipmint BG Studio Fork
+- **Cyrillic + Latin OFL Fonts** (bundled via Fontsource / Google Fonts): Inter, Inter Tight, Montserrat, Russo One, Oswald, Manrope, Caveat (SIL Open Font License 1.1).
+- **whisper.cpp** (Homebrew runtime dependency): MIT License (ggerganov / ggml-org).
+- **Rust Backend Crates**: Tokio, Axum, Tower-HTTP, Serde, Reqwest (MIT / Apache-2.0).

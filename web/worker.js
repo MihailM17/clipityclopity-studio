@@ -110,7 +110,7 @@ function toWords(text, s, e, vo) {
 }
 /* ---------- hallucination filters (Whisper loops on music, noise and silence) ---------- */
 const norm = (t) => t.toLowerCase().replace(/[^\p{L}\p{N}' ]/gu, ' ').replace(/\s+/g, ' ').trim();
-const JUNK = /^(thank you\.?|thanks for watching!?|thank you for watching!?|subtitles by.*|please subscribe.*|you|bye\.?|\.+|♪+|\[.*\]|\(.*\))$/i;
+const JUNK = /^(thank you\.?|thanks for watching!?|thank you for watching!?|subtitles by.*|please subscribe.*|благодаря( ви)? за гледането[.!?]*|абонирайте се( за канала)?[.!?]*|субтитри.*|превод и субтитри.*|редактор на субтитри.*|продължението следва\.+|продолжение следует\.+|субтитры.*|you|bye\.?|\.+|♪+|\[.*\]|\(.*\))$/iu;
 function collapseLoops(text) {
   // "I'm just like, I'm just like, I'm just like," -> "I'm just like,"
   const w = text.split(/\s+/);

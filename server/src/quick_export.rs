@@ -1,0 +1,943 @@
+use crate::export::STUDIO_SOUND_FILTER;
+use crate::media::resolve_bin;
+use crate::store::{ensure_dirs, exports_dir, load_project, sanitize_filename, unique_path, Project};
+use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
+use anyhow::{anyhow, bail, Context, Result};
+use image::{Rgba, RgbaImage};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use tokio::process::Command;
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct QuickExportOpts {
+    #[serde(default = "default_aspect")]
+    pub aspect: String,
+    #[serde(default = "default_true")]
+    pub studio_sound: bool,
+    #[serde(default = "default_true")]
+    pub burn_captions: bool,
+    #[serde(default = "default_true")]
+    pub burn_hook: bool,
+    #[serde(default = "default_true")]
+    pub write_srt: bool,
+}
+
+fn default_aspect() -> String {
+    "9:16".to_string()
+}
+fn default_true() -> bool {
+    true
+}
+
+impl Default for QuickExportOpts {
+    fn default() -> Self {
+        Self {
+            aspect: "9:16".into(),
+            studio_sound: true,
+            burn_captions: true,
+            burn_hook: true,
+            write_srt: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct QuickExportResult {
+    pub clip_id: String,
+    pub title: String,
+    pub mp4_path: String,
+    pub mp4_name: String,
+    pub size_bytes: u64,
+    pub duration_sec: f64,
+    pub cuts_count: usize,
+    pub render_secs: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub srt_path: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct KeepSeg {
+    pub a: f64,
+    pub b: f64,
+    pub speed: f64,
+}
+
+#[derive(Clone)]
+struct TimedWord {
+    text: String,
+    start: f64, // relative to spliced output timeline
+    end: f64,
+    is_kw: bool,
+}
+
+struct CaptionGroup {
+    words: Vec<TimedWord>,
+    start: f64,
+    end: f64,
+}
+
+fn norm_word(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_alphanumeric() || *c == '-' || *c == '\'')
+        .flat_map(|c| c.to_lowercase())
+        .collect()
+}
+
+fn parse_hex_color(hex: &str, fallback: [u8; 3]) -> [u8; 3] {
+    let h = hex.trim().trim_start_matches('#');
+    if h.len() == 6 {
+        if let (Ok(r), Ok(g), Ok(b)) = (
+            u8::from_str_radix(&h[0..2], 16),
+            u8::from_str_radix(&h[2..4], 16),
+            u8::from_str_radix(&h[4..6], 16),
+        ) {
+            return [r, g, b];
+        }
+    }
+    fallback
+}
+
+/// Extracts kept multi-cut pieces `segs: [{a, b, speed?}]` or falls back to single `[start, end]`.
+pub fn extract_keep_segs(clip: &Value) -> Vec<KeepSeg> {
+    let mut segs = Vec::new();
+    if let Some(arr) = clip["segs"].as_array() {
+        for s in arr {
+            let a = s["a"].as_f64().unwrap_or(0.0).max(0.0);
+            let b = s["b"].as_f64().unwrap_or(0.0);
+            let speed = s["speed"].as_f64().unwrap_or(1.0).clamp(0.5, 2.5);
+            if b > a + 0.1 {
+                segs.push(KeepSeg { a, b, speed });
+            }
+        }
+    }
+    if segs.is_empty() {
+        let start = clip["start"].as_f64().unwrap_or(0.0).max(0.0);
+        let end = clip["end"].as_f64().unwrap_or(start + 10.0);
+        if end > start + 0.1 {
+            segs.push(KeepSeg {
+                a: start,
+                b: end,
+                speed: 1.0,
+            });
+        }
+    }
+    segs.sort_by(|x, y| x.a.partial_cmp(&y.a).unwrap_or(std::cmp::Ordering::Equal));
+    segs
+}
+
+/// Maps a source video timestamp into the spliced output timeline if it falls within a kept segment.
+fn map_word_to_output(ws: f64, we: f64, segs: &[KeepSeg]) -> Option<(f64, f64)> {
+    let mid = (ws + we) * 0.5;
+    let mut out_acc = 0.0;
+    for seg in segs {
+        let seg_out_dur = (seg.b - seg.a) / seg.speed;
+        if mid >= seg.a && mid <= seg.b {
+            let s = out_acc + ((ws.max(seg.a) - seg.a) / seg.speed);
+            let e = out_acc + ((we.min(seg.b) - seg.a) / seg.speed);
+            return Some((s, e.max(s + 0.04)));
+        }
+        out_acc += seg_out_dur;
+    }
+    None
+}
+
+fn collect_clip_words(proj: &Project, clip: &Value, segs: &[KeepSeg]) -> Vec<TimedWord> {
+    let kw_set: HashSet<String> = clip["kw"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str())
+                .map(norm_word)
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let edits = clip["edits"].as_object();
+    let mut out = Vec::new();
+    let mut global_id = 0usize;
+
+    for seg in &proj.segments {
+        for w in &seg.words {
+            let wid = global_id;
+            global_id += 1;
+            let Some((os, oe)) = map_word_to_output(w.s, w.e, segs) else {
+                continue;
+            };
+            let text = edits
+                .and_then(|m| m.get(&wid.to_string()))
+                .and_then(|v| v.as_str())
+                .unwrap_or(&w.w)
+                .trim()
+                .to_string();
+            if text.is_empty() {
+                continue;
+            }
+            let nw = norm_word(&text);
+            let is_kw = kw_set.contains(&nw)
+                || nw.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false);
+            out.push(TimedWord {
+                text,
+                start: os.max(0.0),
+                end: oe.max(os + 0.04),
+                is_kw,
+            });
+        }
+    }
+    out
+}
+
+fn group_words(words: Vec<TimedWord>, per_group: usize) -> Vec<CaptionGroup> {
+    let mut groups = Vec::new();
+    let mut cur: Vec<TimedWord> = Vec::new();
+    for i in 0..words.len() {
+        let w = words[i].clone();
+        let next_s = words.get(i + 1).map(|n| n.start);
+        let ends_punct = w
+            .text
+            .chars()
+            .last()
+            .map(|c| matches!(c, '.' | '!' | '?' | ','))
+            .unwrap_or(false);
+        let gap = next_s.map(|ns| ns - w.end > 0.55).unwrap_or(false);
+        cur.push(w);
+        if cur.len() >= per_group || (ends_punct && cur.len() >= 2) || gap {
+            let s = cur.first().unwrap().start;
+            let e = cur.last().unwrap().end;
+            groups.push(CaptionGroup {
+                words: std::mem::take(&mut cur),
+                start: s,
+                end: e,
+            });
+        }
+    }
+    if !cur.is_empty() {
+        let s = cur.first().unwrap().start;
+        let e = cur.last().unwrap().end;
+        groups.push(CaptionGroup {
+            words: cur,
+            start: s,
+            end: e,
+        });
+    }
+    groups
+}
+
+fn build_srt(groups: &[CaptionGroup]) -> String {
+    let fmt_ts = |s: f64| -> String {
+        let ms_total = (s.max(0.0) * 1000.0).round() as u64;
+        let h = ms_total / 3_600_000;
+        let m = (ms_total % 3_600_000) / 60_000;
+        let sec = (ms_total % 60_000) / 1000;
+        let ms = ms_total % 1000;
+        format!("{:02}:{:02}:{:02},{:03}", h, m, sec, ms)
+    };
+    let mut out = String::new();
+    for (i, g) in groups.iter().enumerate() {
+        let line = g
+            .words
+            .iter()
+            .map(|w| w.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        out.push_str(&format!(
+            "{}\n{} --> {}\n{}\n\n",
+            i + 1,
+            fmt_ts(g.start),
+            fmt_ts(g.end),
+            line
+        ));
+    }
+    out
+}
+
+/* ---------- Pure Rust Cyrillic Caption & Hook Banner Rasterizer (ab_glyph -> RGBA PNG) ---------- */
+
+fn blend_px(img: &mut RgbaImage, x: i32, y: i32, color: [u8; 3], alpha: f32) {
+    if x < 0 || y < 0 || x >= img.width() as i32 || y >= img.height() as i32 || alpha <= 0.002 {
+        return;
+    }
+    let px = img.get_pixel_mut(x as u32, y as u32);
+    let sa = alpha.clamp(0.0, 1.0);
+    let da = px[3] as f32 / 255.0;
+    let out_a = sa + da * (1.0 - sa);
+    if out_a <= 0.001 {
+        return;
+    }
+    let mix = |sc: u8, dc: u8| -> u8 {
+        ((sc as f32 * sa + dc as f32 * da * (1.0 - sa)) / out_a)
+            .round()
+            .clamp(0.0, 255.0) as u8
+    };
+    *px = Rgba([
+        mix(color[0], px[0]),
+        mix(color[1], px[1]),
+        mix(color[2], px[2]),
+        (out_a * 255.0).round().clamp(0.0, 255.0) as u8,
+    ]);
+}
+
+fn fill_rounded_rect(
+    img: &mut RgbaImage,
+    x0: f32,
+    y0: f32,
+    w: f32,
+    h: f32,
+    r: f32,
+    color: [u8; 3],
+    alpha: f32,
+) {
+    let r = r.min(w * 0.5).min(h * 0.5).max(0.0);
+    let ix0 = x0.floor().max(0.0) as i32;
+    let iy0 = y0.floor().max(0.0) as i32;
+    let ix1 = (x0 + w).ceil().min(img.width() as f32) as i32;
+    let iy1 = (y0 + h).ceil().min(img.height() as f32) as i32;
+    for y in iy0..iy1 {
+        let py = y as f32 + 0.5;
+        for x in ix0..ix1 {
+            let px = x as f32 + 0.5;
+            let cx = if px < x0 + r {
+                x0 + r
+            } else if px > x0 + w - r {
+                x0 + w - r
+            } else {
+                px
+            };
+            let cy = if py < y0 + r {
+                y0 + r
+            } else if py > y0 + h - r {
+                y0 + h - r
+            } else {
+                py
+            };
+            let dist = ((px - cx).powi(2) + (py - cy).powi(2)).sqrt();
+            if dist <= r + 0.5 {
+                let edge = (r + 0.5 - dist).clamp(0.0, 1.0);
+                blend_px(img, x, y, color, alpha * edge);
+            }
+        }
+    }
+}
+
+fn measure_text(font: &FontRef, text: &str, px: f32) -> f32 {
+    let scaled = font.as_scaled(PxScale::from(px));
+    let mut w = 0.0f32;
+    let mut prev = None;
+    for ch in text.chars() {
+        let gid = scaled.glyph_id(ch);
+        if let Some(p) = prev {
+            w += scaled.kern(p, gid);
+        }
+        w += scaled.h_advance(gid);
+        prev = Some(gid);
+    }
+    w
+}
+
+fn draw_text_plain(
+    img: &mut RgbaImage,
+    font: &FontRef,
+    text: &str,
+    x_start: f32,
+    baseline_y: f32,
+    px: f32,
+    color: [u8; 3],
+    alpha: f32,
+) {
+    let scaled = font.as_scaled(PxScale::from(px));
+    let mut pen_x = x_start;
+    let mut prev = None;
+    for ch in text.chars() {
+        let gid = scaled.glyph_id(ch);
+        if let Some(p) = prev {
+            pen_x += scaled.kern(p, gid);
+        }
+        let glyph =
+            gid.with_scale_and_position(PxScale::from(px), ab_glyph::point(pen_x, baseline_y));
+        if let Some(outlined) = font.outline_glyph(glyph) {
+            let bb = outlined.px_bounds();
+            outlined.draw(|gx, gy, cov| {
+                let tx = bb.min.x as i32 + gx as i32;
+                let ty = bb.min.y as i32 + gy as i32;
+                blend_px(img, tx, ty, color, cov * alpha);
+            });
+        }
+        pen_x += scaled.h_advance(gid);
+        prev = Some(gid);
+    }
+}
+
+fn draw_text_stroked(
+    img: &mut RgbaImage,
+    font: &FontRef,
+    text: &str,
+    x_start: f32,
+    baseline_y: f32,
+    px: f32,
+    fill: [u8; 3],
+    stroke_r: i32,
+) {
+    draw_text_plain(
+        img,
+        font,
+        text,
+        x_start,
+        baseline_y + (px * 0.08),
+        px,
+        [0, 0, 0],
+        0.45,
+    );
+    let step = (stroke_r / 2).max(1);
+    let r2 = (stroke_r * stroke_r) as f32;
+    let mut dy = -stroke_r;
+    while dy <= stroke_r {
+        let mut dx = -stroke_r;
+        while dx <= stroke_r {
+            let d2 = (dx * dx + dy * dy) as f32;
+            if d2 <= r2 && (dx != 0 || dy != 0) {
+                draw_text_plain(
+                    img,
+                    font,
+                    text,
+                    x_start + dx as f32,
+                    baseline_y + dy as f32,
+                    px,
+                    [0, 0, 0],
+                    0.95,
+                );
+            }
+            dx += step;
+        }
+        dy += step;
+    }
+    draw_text_plain(img, font, text, x_start, baseline_y, px, fill, 1.0);
+}
+
+fn wrap_lines(font: &FontRef, text: &str, px: f32, max_w: f32) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut cur = String::new();
+    for w in text.split_whitespace() {
+        let cand = if cur.is_empty() {
+            w.to_string()
+        } else {
+            format!("{} {}", cur, w)
+        };
+        if measure_text(font, &cand, px) > max_w && !cur.is_empty() {
+            lines.push(cur);
+            cur = w.to_string();
+        } else {
+            cur = cand;
+        }
+    }
+    if !cur.is_empty() {
+        lines.push(cur);
+    }
+    lines
+}
+
+fn draw_hook_banner(
+    img: &mut RgbaImage,
+    font: &FontRef,
+    hook_text: &str,
+    w: u32,
+    h: u32,
+    accent: [u8; 3],
+) {
+    let upper = hook_text.to_uppercase();
+    let mut px = (w as f32) * 0.056;
+    let max_w = (w as f32) * 0.76;
+    let lines = wrap_lines(font, &upper, px, max_w);
+    if lines.is_empty() {
+        return;
+    }
+    let widest = lines
+        .iter()
+        .map(|l| measure_text(font, l, px))
+        .fold(0.0f32, f32::max);
+    if widest > max_w {
+        px *= max_w / widest;
+    }
+    let final_widest = lines
+        .iter()
+        .map(|l| measure_text(font, l, px))
+        .fold(0.0f32, f32::max);
+
+    let lh = px * 1.18;
+    let pad_x = px * 0.7;
+    let pad_y = px * 0.45;
+    let box_w = final_widest + pad_x * 2.0;
+    let box_h = lines.len() as f32 * lh + pad_y * 2.0;
+    let x0 = ((w as f32) - box_w) * 0.5;
+    let y0 = (h as f32) * 0.135;
+
+    fill_rounded_rect(img, x0 + 4.0, y0 + 8.0, box_w, box_h, px * 0.36, [0, 0, 0], 0.35);
+    fill_rounded_rect(img, x0, y0, box_w, box_h, px * 0.36, [255, 255, 255], 0.98);
+    fill_rounded_rect(
+        img,
+        x0 + px * 0.15,
+        y0 + box_h - px * 0.20,
+        box_w - px * 0.30,
+        px * 0.16,
+        px * 0.08,
+        accent,
+        1.0,
+    );
+
+    let scaled = font.as_scaled(PxScale::from(px));
+    let asc = scaled.ascent();
+    for (i, line) in lines.iter().enumerate() {
+        let lw = measure_text(font, line, px);
+        let lx = ((w as f32) - lw) * 0.5;
+        let ly = y0 + pad_y + (i as f32) * lh + asc * 0.92;
+        draw_text_plain(img, font, line, lx, ly, px, [14, 16, 15], 1.0);
+    }
+}
+
+fn draw_caption_group(
+    img: &mut RgbaImage,
+    font: &FontRef,
+    group: &CaptionGroup,
+    active_word_idx: Option<usize>,
+    w: u32,
+    h: u32,
+    hi: [u8; 3],
+    hi2: [u8; 3],
+    box_style: bool,
+) {
+    let mut px = (w as f32) * 0.076;
+    let max_w = (w as f32) * 0.80;
+    let upper_words: Vec<String> = group.words.iter().map(|wd| wd.text.to_uppercase()).collect();
+    let space = measure_text(font, " ", px).max(px * 0.30);
+
+    let mut lines: Vec<Vec<usize>> = Vec::new();
+    let mut cur = Vec::new();
+    let mut lw = 0.0f32;
+    for (idx, txt) in upper_words.iter().enumerate() {
+        let mw = measure_text(font, txt, px);
+        if lw + mw > max_w && !cur.is_empty() {
+            lines.push(std::mem::take(&mut cur));
+            lw = 0.0;
+        }
+        cur.push(idx);
+        lw += mw + space;
+    }
+    if !cur.is_empty() {
+        lines.push(cur);
+    }
+
+    let widest = lines
+        .iter()
+        .map(|idxs| {
+            let sum: f32 = idxs
+                .iter()
+                .map(|&i| measure_text(font, &upper_words[i], px))
+                .sum();
+            sum + space * (idxs.len().saturating_sub(1) as f32)
+        })
+        .fold(0.0f32, f32::max);
+    if widest > max_w && widest > 1.0 {
+        px *= max_w / widest;
+    }
+
+    let space = measure_text(font, " ", px).max(px * 0.30);
+    let lh = px * 1.24;
+    let cy = (h as f32) * 0.68;
+    let scaled = font.as_scaled(PxScale::from(px));
+    let asc = scaled.ascent();
+    let stroke_r = ((px * 0.095).round() as i32).clamp(3, 10);
+
+    let total_h = lines.len() as f32 * lh;
+    let start_y = cy - total_h * 0.5;
+
+    let mut kw_alt = 0usize;
+    for (li, idxs) in lines.iter().enumerate() {
+        let line_w: f32 = idxs
+            .iter()
+            .map(|&i| measure_text(font, &upper_words[i], px))
+            .sum::<f32>()
+            + space * (idxs.len().saturating_sub(1) as f32);
+        let mut x = ((w as f32) - line_w) * 0.5;
+        let baseline_y = start_y + (li as f32) * lh + asc * 0.92;
+
+        for &wi in idxs {
+            let txt = &upper_words[wi];
+            let mw = measure_text(font, txt, px);
+            let is_active = active_word_idx == Some(wi);
+            let is_kw = group.words[wi].is_kw;
+
+            let mut fill = [255, 255, 255];
+            if is_active {
+                fill = hi;
+            }
+            if is_kw {
+                fill = if kw_alt % 2 == 1 { hi } else { hi2 };
+                kw_alt += 1;
+            }
+
+            if box_style && is_active {
+                let pad = px * 0.18;
+                fill_rounded_rect(
+                    img,
+                    x - pad,
+                    baseline_y - asc - pad * 0.45,
+                    mw + pad * 2.0,
+                    px * 1.15,
+                    px * 0.18,
+                    if is_kw { hi2 } else { hi },
+                    0.96,
+                );
+                draw_text_plain(img, font, txt, x, baseline_y, px, [10, 10, 10], 1.0);
+            } else {
+                draw_text_stroked(img, font, txt, x, baseline_y, px, fill, stroke_r);
+            }
+            x += mw + space;
+        }
+    }
+}
+
+fn load_cyrillic_font(web_root: &Path) -> Result<Vec<u8>> {
+    let candidates = [
+        web_root.join("fonts/Montserrat-Black.ttf"),
+        PathBuf::from("/System/Library/Fonts/Supplemental/Arial Bold.ttf"),
+        PathBuf::from("/System/Library/Fonts/Helvetica.ttc"),
+    ];
+    for c in candidates {
+        if c.exists() {
+            return std::fs::read(&c).with_context(|| format!("Reading font {}", c.display()));
+        }
+    }
+    bail!("No Cyrillic TTF font found in {}/fonts/", web_root.display());
+}
+
+/// Renders a single clip (including context-aware multi-cut `segs`!) directly in Rust + VideoToolbox.
+pub async fn quick_export_clip(
+    project_id: &str,
+    clip_id: &str,
+    web_root: &Path,
+    opts: &QuickExportOpts,
+) -> Result<QuickExportResult> {
+    let t0 = std::time::Instant::now();
+    ensure_dirs()?;
+    let proj = load_project(project_id)?;
+    let clip = proj
+        .clips
+        .iter()
+        .find(|c| c["id"].as_str() == Some(clip_id))
+        .ok_or_else(|| anyhow!("Clip '{}' not found in project '{}'", clip_id, project_id))?
+        .clone();
+
+    let segs = extract_keep_segs(&clip);
+    if segs.is_empty() {
+        bail!("Clip '{}' has no valid kept segments", clip_id);
+    }
+
+    let first_a = segs.first().unwrap().a;
+    let last_b = segs.last().unwrap().b;
+    let dur: f64 = segs.iter().map(|s| (s.b - s.a) / s.speed).sum();
+    let multi_cut = segs.len() > 1 || (segs[0].speed - 1.0).abs() > 0.01;
+
+    let title = clip["title"].as_str().unwrap_or("clip").to_string();
+    let hook_text = clip["hookText"].as_str().unwrap_or(&title).to_string();
+
+    let tpl = clip["o"]["tpl"].as_str().unwrap_or("hustle");
+    let hi = parse_hex_color(clip["o"]["hi"].as_str().unwrap_or("#ffd600"), [255, 214, 0]);
+    let hi2 = parse_hex_color(clip["o"]["hi2"].as_str().unwrap_or("#2bff88"), [43, 255, 136]);
+    let box_style = tpl == "highlight";
+
+    let (out_w, out_h): (u32, u32) = match opts.aspect.as_str() {
+        "1:1" => (1080, 1080),
+        "16:9" => (1920, 1080),
+        _ => (1080, 1920),
+    };
+
+    let words = collect_clip_words(&proj, &clip, &segs);
+    let per_group = match tpl {
+        "bounce" => 2,
+        "karaoke" | "deepdive" | "clean" => 5,
+        _ => 3,
+    };
+    let groups = group_words(words, per_group);
+
+    let out_dir = exports_dir();
+    let stem = sanitize_filename(&title);
+    let mp4_path = unique_path(&out_dir, &stem, "mp4");
+    let srt_path = if opts.write_srt && !groups.is_empty() {
+        let p = mp4_path.with_extension("srt");
+        let srt = format!("\u{feff}{}", build_srt(&groups));
+        tokio::fs::write(&p, srt.as_bytes()).await?;
+        Some(p)
+    } else {
+        None
+    };
+
+    let tmp_dir = std::env::temp_dir().join(format!("cm_qexp_{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&tmp_dir)?;
+
+    let use_overlay = opts.burn_captions || opts.burn_hook;
+    let concat_path = tmp_dir.join("overlay.ffconcat");
+
+    if use_overlay {
+        let font_bytes = load_cyrillic_font(web_root)?;
+        let hook_str = if opts.burn_hook { Some(hook_text.clone()) } else { None };
+        let burn_caps = opts.burn_captions;
+        let tmp_clone = tmp_dir.clone();
+        let concat_clone = concat_path.clone();
+
+        tokio::task::spawn_blocking(move || -> Result<()> {
+            let font = FontRef::try_from_slice(&font_bytes)
+                .map_err(|e| anyhow!("Invalid font: {:?}", e))?;
+
+            let mut cuts: Vec<f64> = vec![0.0, dur];
+            if hook_str.is_some() && 3.0 < dur {
+                cuts.push(3.0);
+            }
+            if burn_caps {
+                for g in &groups {
+                    cuts.push(g.start.clamp(0.0, dur));
+                    cuts.push((g.end + 0.35).min(dur));
+                    for w in &g.words {
+                        cuts.push(w.start.clamp(0.0, dur));
+                        cuts.push(w.end.clamp(0.0, dur));
+                    }
+                }
+            }
+            cuts.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            let mut uniq: Vec<f64> = Vec::new();
+            for t in cuts {
+                if uniq.last().map(|&p| t - p > 0.035).unwrap_or(true) {
+                    uniq.push(t);
+                }
+            }
+            if uniq.last().map(|&p| (dur - p).abs() > 0.01).unwrap_or(true) {
+                uniq.push(dur);
+            }
+
+            let mut concat_txt = String::from("ffconcat version 1.0\n");
+            let mut last_png: Option<String> = None;
+
+            for idx in 0..uniq.len().saturating_sub(1) {
+                let t0 = uniq[idx];
+                let t1 = uniq[idx + 1];
+                let dt = (t1 - t0).max(0.034);
+                let tm = (t0 + t1) * 0.5;
+
+                let mut img = RgbaImage::new(out_w, out_h);
+                if let Some(ref ht) = hook_str {
+                    if tm < 3.0 {
+                        draw_hook_banner(&mut img, &font, ht, out_w, out_h, hi);
+                    }
+                }
+                if burn_caps {
+                    if let Some(g) = groups.iter().find(|g| tm >= g.start && tm < g.end + 0.35) {
+                        let active = g
+                            .words
+                            .iter()
+                            .position(|w| tm >= w.start && tm <= w.end + 0.04);
+                        draw_caption_group(
+                            &mut img, &font, g, active, out_w, out_h, hi, hi2, box_style,
+                        );
+                    }
+                }
+
+                let fname = format!("ov_{:04}.png", idx);
+                let fpath = tmp_clone.join(&fname);
+                img.save(&fpath)?;
+                concat_txt.push_str(&format!("file '{}'\nduration {:.4}\n", fname, dt));
+                last_png = Some(fname);
+            }
+            if let Some(last) = last_png {
+                concat_txt.push_str(&format!("file '{}'\n", last));
+            }
+            std::fs::write(&concat_clone, concat_txt)?;
+            Ok(())
+        })
+        .await??;
+    }
+
+    let center_x = clip["track"]
+        .as_array()
+        .and_then(|arr| {
+            if arr.is_empty() {
+                None
+            } else {
+                let sum: f64 = arr.iter().filter_map(|p| p["x"].as_f64()).sum();
+                Some((sum / arr.len() as f64).clamp(0.2, 0.8))
+            }
+        })
+        .unwrap_or(0.5);
+
+    let crop_scale = format!(
+        "scale={}:{}:force_original_aspect_ratio=increase,crop={}:{}:(iw-{})*{:.3}:(ih-{})*0.42",
+        out_w, out_h, out_w, out_h, out_w, center_x, out_h
+    );
+
+    let ffmpeg = resolve_bin("ffmpeg");
+    let mut cmd = Command::new(ffmpeg);
+    let span_dur = (last_b - first_a).max(0.2);
+    cmd.args([
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-ss",
+        &format!("{:.3}", first_a),
+        "-t",
+        &format!("{:.3}", span_dur),
+        "-i",
+        &proj.video_path,
+    ]);
+
+    if use_overlay {
+        cmd.args(["-f", "concat", "-safe", "0", "-i"])
+            .arg(&concat_path);
+    }
+
+    if multi_cut {
+        // Splice kept segments cleanly with 8ms anti-click audio crossfades across jump cuts!
+        let mut fc = String::new();
+        let mut concat_inputs = String::new();
+        for (k, s) in segs.iter().enumerate() {
+            let ra = (s.a - first_a).max(0.0);
+            let rb = (s.b - first_a).max(ra + 0.05);
+            let sdur = (rb - ra) / s.speed;
+            let fade_out_st = (sdur - 0.008).max(0.0);
+            let speed_v = if (s.speed - 1.0).abs() > 0.01 {
+                format!("*(1/{:.4})", s.speed)
+            } else {
+                String::new()
+            };
+            let speed_a = if (s.speed - 1.0).abs() > 0.01 {
+                format!(",atempo={:.4}", s.speed.clamp(0.5, 2.0))
+            } else {
+                String::new()
+            };
+            fc.push_str(&format!(
+                "[0:v]trim=start={:.3}:end={:.3},setpts=(PTS-STARTPTS){}[v{}];",
+                ra, rb, speed_v, k
+            ));
+            fc.push_str(&format!(
+                "[0:a]atrim=start={:.3}:end={:.3},asetpts=PTS-STARTPTS{},afade=t=in:d=0.008,afade=t=out:st={:.3}:d=0.008[a{}];",
+                ra, rb, speed_a, fade_out_st, k
+            ));
+            concat_inputs.push_str(&format!("[v{}][a{}]", k, k));
+        }
+        fc.push_str(&format!(
+            "{}concat=n={}:v=1:a=1[vcat][acat];",
+            concat_inputs,
+            segs.len()
+        ));
+        if use_overlay {
+            fc.push_str(&format!(
+                "[vcat]{}[bg];[bg][1:v]overlay=0:0:shortest=1,format=yuv420p[v];",
+                crop_scale
+            ));
+        } else {
+            fc.push_str(&format!("[vcat]{},format=yuv420p[v];", crop_scale));
+        }
+        if opts.studio_sound {
+            fc.push_str(&format!("[acat]{}[a]", STUDIO_SOUND_FILTER));
+        } else {
+            fc.push_str("[acat]anull[a]");
+        }
+        cmd.args(["-filter_complex", &fc, "-map", "[v]", "-map", "[a]"]);
+    } else {
+        if use_overlay {
+            let fc = format!(
+                "[0:v]{}[bg];[bg][1:v]overlay=0:0:shortest=1,format=yuv420p[v]",
+                crop_scale
+            );
+            cmd.args(["-filter_complex", &fc, "-map", "[v]", "-map", "0:a?"]);
+        } else {
+            cmd.args(["-vf", &format!("{},format=yuv420p", crop_scale)]);
+        }
+        if opts.studio_sound {
+            cmd.args(["-af", STUDIO_SOUND_FILTER]);
+        }
+    }
+
+    cmd.args([
+        "-c:v",
+        "h264_videotoolbox",
+        "-b:v",
+        "10M",
+        "-profile:v",
+        "high",
+        "-color_range",
+        "tv",
+        "-colorspace",
+        "bt709",
+        "-color_primaries",
+        "bt709",
+        "-color_trc",
+        "bt709",
+        "-c:a",
+        "aac_at",
+        "-b:a",
+        "192k",
+        "-ar",
+        "48000",
+        "-movflags",
+        "+faststart",
+    ])
+    .arg(&mp4_path);
+
+    let out = cmd
+        .output()
+        .await
+        .context("Failed to execute ffmpeg quick export")?;
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+
+    if !out.status.success() || !mp4_path.exists() {
+        bail!(
+            "Quick export failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    let size_bytes = std::fs::metadata(&mp4_path).map(|m| m.len()).unwrap_or(0);
+    let mp4_name = mp4_path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_string();
+
+    Ok(QuickExportResult {
+        clip_id: clip_id.to_string(),
+        title,
+        mp4_path: mp4_path.to_string_lossy().to_string(),
+        mp4_name,
+        size_bytes,
+        duration_sec: (dur * 100.0).round() / 100.0,
+        cuts_count: segs.len().saturating_sub(1),
+        render_secs: (t0.elapsed().as_secs_f64() * 10.0).round() / 10.0,
+        srt_path: srt_path.map(|p| p.to_string_lossy().to_string()),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn test_multi_cut_word_remapping_drops_deleted_middle() {
+        let clip = json!({
+            "start": 10.0,
+            "end": 30.0,
+            "segs": [
+                { "a": 10.0, "b": 14.0, "speed": 1.0 },
+                { "a": 20.0, "b": 30.0, "speed": 1.0 }
+            ]
+        });
+        let segs = extract_keep_segs(&clip);
+        assert_eq!(segs.len(), 2);
+        // Word inside kept piece 1 (11.0-12.0 -> 1.0-2.0)
+        assert_eq!(map_word_to_output(11.0, 12.0, &segs), Some((1.0, 2.0)));
+        // Word inside DELETED middle (15.0-18.0 -> None!)
+        assert_eq!(map_word_to_output(15.0, 18.0, &segs), None);
+        // Word inside kept piece 2 (22.0-23.0 -> 4.0 + 2.0 = 6.0-7.0)
+        assert_eq!(map_word_to_output(22.0, 23.0, &segs), Some((6.0, 7.0)));
+    }
+}

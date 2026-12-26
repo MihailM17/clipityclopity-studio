@@ -3,25 +3,42 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Clipmint</title>
-<meta name="claude:search" content="Clipmint is an AI video clipping studio that turns a long video into short vertical clips. You drop in a video, it transcribes it in the browser, finds the strongest moments with a virality score, reframes to 9:16 with face tracking and adds animated captions, zooms and sound effects. It resembles OpusClip-style long-to-short repurposing tools, with a clean studio editor and MP4 export.">
-<link rel="preconnect" href="https://fonts.googleapis.com">
+<title>ClipStudio BG</title>
+<meta name="claude:search" content="Clipmint BG Studio is a Bulgarian-first AI video clipping studio powered by native Rust, whisper.cpp Metal GPU, and Antigravity MCP.">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/favicon-32.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;400;500;600&family=Inter:wght@400;500;600&family=Figtree:wght@700&display=swap">
 <style>
-@font-face{font-family:"Luckiest Guy";font-weight:400;font-display:block;src:url(fonts/luckiest-guy-latin-400-normal.woff2) format("woff2")}
-@font-face{font-family:"Anton";font-weight:400;font-display:block;src:url(fonts/anton-latin-400-normal.woff2) format("woff2")}
-@font-face{font-family:"Bangers";font-weight:400;font-display:block;src:url(fonts/bangers-latin-400-normal.woff2) format("woff2")}
-@font-face{font-family:"Archivo Black";font-weight:400;font-display:block;src:url(fonts/archivo-black-latin-400-normal.woff2) format("woff2")}
-@font-face{font-family:"Montserrat";font-weight:800;font-display:block;src:url(fonts/montserrat-latin-800-normal.woff2) format("woff2")}
-@font-face{font-family:"Montserrat";font-weight:900;font-display:block;src:url(fonts/montserrat-latin-900-normal.woff2) format("woff2")}
-@font-face{font-family:"Poppins";font-weight:700;font-display:block;src:url(fonts/poppins-latin-700-normal.woff2) format("woff2")}
-@font-face{font-family:"Poppins";font-weight:800;font-display:block;src:url(fonts/poppins-latin-800-normal.woff2) format("woff2")}
-@font-face{font-family:"Bebas Neue";font-weight:400;font-display:block;src:url(fonts/bebas-neue-latin-400-normal.woff2) format("woff2")}
-@font-face{font-family:"Permanent Marker";font-weight:400;font-display:block;src:url(fonts/permanent-marker-latin-400-normal.woff2) format("woff2")}
-:root{color-scheme:light dark;--bg:light-dark(#f6f6f3,#0c0e0d);--card:light-dark(#ffffff,#141716);--ink:light-dark(#0e100f,#eef1ee);--soft:light-dark(#6a706c,#8d958f);--line:light-dark(#e3e4df,#232826);--mint:#12b76a;--mintS:light-dark(#0b8a4f,#45d08f);--stage:#0e100f;--r:14px;--ease:cubic-bezier(.2,.8,.2,1)}
+/* Bundled offline Cyrillic + Latin font suite (zero external CDN / COEP blocks) */
+@font-face{font-family:"Inter";font-weight:400;font-display:swap;src:url(fonts/inter-cyrillic-400-normal.woff2) format("woff2");unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:"Inter";font-weight:400;font-display:swap;src:url(fonts/inter-latin-400-normal.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Inter";font-weight:500;font-display:swap;src:url(fonts/inter-cyrillic-500-normal.woff2) format("woff2");unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:"Inter";font-weight:500;font-display:swap;src:url(fonts/inter-latin-500-normal.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Inter";font-weight:600;font-display:swap;src:url(fonts/inter-cyrillic-600-normal.woff2) format("woff2");unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:"Inter";font-weight:600;font-display:swap;src:url(fonts/inter-latin-600-normal.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Inter";font-weight:700;font-display:block;src:url(fonts/inter-cyrillic-700-normal.woff2) format("woff2");unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:"Inter";font-weight:700;font-display:block;src:url(fonts/inter-latin-700-normal.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Inter Tight";font-weight:400;font-display:swap;src:url(fonts/inter-tight-cyrillic-400-normal.woff2) format("woff2");unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:"Inter Tight";font-weight:400;font-display:swap;src:url(fonts/inter-tight-latin-400-normal.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Inter Tight";font-weight:500;font-display:swap;src:url(fonts/inter-tight-cyrillic-500-normal.woff2) format("woff2");unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:"Inter Tight";font-weight:500;font-display:swap;src:url(fonts/inter-tight-latin-500-normal.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Inter Tight";font-weight:600;font-display:swap;src:url(fonts/inter-tight-cyrillic-600-normal.woff2) format("woff2");unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:"Inter Tight";font-weight:600;font-display:swap;src:url(fonts/inter-tight-latin-600-normal.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Montserrat";font-weight:800;font-display:block;src:url(fonts/montserrat-cyrillic-800-normal.woff2) format("woff2");unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:"Montserrat";font-weight:800;font-display:block;src:url(fonts/montserrat-latin-800-normal.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Montserrat";font-weight:900;font-display:block;src:url(fonts/montserrat-cyrillic-900-normal.woff2) format("woff2");unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:"Montserrat";font-weight:900;font-display:block;src:url(fonts/montserrat-latin-900-normal.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Russo One";font-weight:400;font-display:block;src:url(fonts/russo-one-cyrillic-400-normal.woff2) format("woff2");unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:"Russo One";font-weight:400;font-display:block;src:url(fonts/russo-one-latin-400-normal.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Oswald";font-weight:700;font-display:block;src:url(fonts/oswald-cyrillic-700-normal.woff2) format("woff2");unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:"Oswald";font-weight:700;font-display:block;src:url(fonts/oswald-latin-700-normal.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Manrope";font-weight:700;font-display:block;src:url(fonts/manrope-cyrillic-700-normal.woff2) format("woff2");unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:"Manrope";font-weight:700;font-display:block;src:url(fonts/manrope-latin-700-normal.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Manrope";font-weight:800;font-display:block;src:url(fonts/manrope-cyrillic-800-normal.woff2) format("woff2");unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:"Manrope";font-weight:800;font-display:block;src:url(fonts/manrope-latin-800-normal.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Caveat";font-weight:700;font-display:block;src:url(fonts/caveat-cyrillic-700-normal.woff2) format("woff2");unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:"Caveat";font-weight:700;font-display:block;src:url(fonts/caveat-latin-700-normal.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+:root{color-scheme:light dark;--bg:light-dark(#f8f6f2,#0d0c0c);--card:light-dark(#ffffff,#161414);--ink:light-dark(#141110,#f3efea);--soft:light-dark(#6e6762,#9a918a);--line:light-dark(#e6e1d9,#282423);--mint:#ff5a2c;--mintS:light-dark(#d94118,#ff7d57);--stage:#110f0f;--r:14px;--ease:cubic-bezier(.2,.8,.2,1)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html{-webkit-font-smoothing:antialiased}
@@ -34,7 +51,7 @@ button:hover{border-color:color-mix(in srgb,var(--ink) 30%,transparent)}
 button:active{transform:scale(.97)}
 button.go{position:relative;overflow:hidden;background:var(--ink);color:var(--bg);border-color:var(--ink);font-weight:600;isolation:isolate}
 button.go::before{content:"";position:absolute;inset:0;z-index:-1;background:var(--mint);transform:translateY(101%);transition:transform .45s var(--ease)}
-button.go:hover:not(:disabled){color:#03140b}button.go:hover:not(:disabled)::before{transform:none}
+button.go:hover:not(:disabled){color:#ffffff}button.go:hover:not(:disabled)::before{transform:none}
 button.go::after{content:"";position:absolute;top:0;bottom:0;width:40%;left:-60%;background:linear-gradient(100deg,transparent,rgba(255,255,255,.45),transparent);transform:skewX(-20deg);transition:left .7s var(--ease)}
 button.go:hover::after{left:130%}
 button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--mint);outline-offset:3px}
@@ -75,10 +92,14 @@ label{font-size:13px;font-weight:500;color:var(--soft);display:grid;gap:6px}
 <style>
 header{position:sticky;top:0;z-index:40;backdrop-filter:blur(14px);background:color-mix(in srgb,var(--bg) 80%,transparent);border-bottom:1px solid var(--line)}
 header .wrap{display:flex;align-items:center;gap:14px;height:60px}
-.logo{display:flex;align-items:center;gap:10px;font:600 18px "Inter Tight",sans-serif;letter-spacing:-.03em}
-.logo i{width:22px;height:22px;border-radius:6px;background:var(--ink);display:grid;place-items:center;transition:transform .6s var(--ease)}
-.logo:hover i{transform:rotate(90deg)}
-.logo i::after{content:"";width:8px;height:8px;border-radius:2px;background:var(--mint)}
+.logo{display:flex;align-items:center;gap:10px;font:600 18.5px "Inter Tight",sans-serif;letter-spacing:-.035em;user-select:none}
+.logo .mark{width:28px;height:28px;border-radius:8px;background:var(--ink);color:var(--bg);display:grid;place-items:center;transition:transform .45s var(--ease),background .3s;flex:none}
+.logo:hover .mark{transform:rotate(-6deg) scale(1.06);background:var(--mint);color:#fff}
+.logo .bgtag{font:600 10px Inter,sans-serif;letter-spacing:.06em;padding:2px 6px;border-radius:999px;background:color-mix(in srgb,var(--mint) 16%,transparent);color:var(--mintS);margin-left:-2px}
+.swatches{display:flex;align-items:center;gap:5px;padding:4px 7px;border-radius:999px;border:1px solid var(--line);background:var(--card)}
+.swatches button{width:14px;height:14px;min-height:14px;padding:0;border-radius:50%;border:2px solid transparent;background:var(--sw);transition:transform .2s var(--ease),border-color .2s}
+.swatches button:hover{transform:scale(1.22)}
+.swatches button.on{border-color:var(--ink);transform:scale(1.15)}
 header nav{margin-left:auto;display:flex;gap:10px;align-items:center}
 header nav.mainnav{margin-left:28px;gap:2px;position:relative;overflow-x:auto;scrollbar-width:none;flex:0 1 auto}
 .mainnav::-webkit-scrollbar{display:none}
@@ -93,7 +114,7 @@ header nav.mainnav{margin-left:28px;gap:2px;position:relative;overflow-x:auto;sc
 @keyframes ping{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--mint) 60%,transparent)}70%,100%{box-shadow:0 0 0 7px transparent}}
 </style>
 <header><div class="wrap">
-  <div class="logo"><i></i>clipmint</div>
+  <div class="logo"><span class="mark"><svg width="17" height="17" viewBox="0 0 24 24" fill="none"><rect x="3" y="4" width="18" height="16" rx="3.5" stroke="currentColor" stroke-width="2.1"/><path d="M9.5 8.8L15.8 12L9.5 15.2V8.8Z" fill="var(--mint)"/><path d="M7 2.5L10.5 6M13.5 2.5L17 6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>clipstudio<span class="bgtag">BG</span></div>
   <nav class="mainnav" id="mainNav" aria-label="Sections">
     <button data-go="create" class="on">Create</button>
     <button data-go="clips">Clips</button>
@@ -105,7 +126,7 @@ header nav.mainnav{margin-left:28px;gap:2px;position:relative;overflow-x:auto;sc
     <button data-go="keys">Shortcuts</button>
     <span class="nind"></span>
   </nav>
-  <nav><button class="status" id="aiBadge" type="button">Checking AI…</button><button id="newBtn" hidden>New video</button></nav>
+  <nav><div class="swatches" id="themeSwatches" title="Accent color" aria-label="Studio accent color"><button type="button" data-accent="#ff5a2c" data-accent-s="#ff7d57" style="--sw:#ff5a2c" class="on" aria-label="Ember Coral"></button><button type="button" data-accent="#2f7dff" data-accent-s="#68a1ff" style="--sw:#2f7dff" aria-label="Cobalt Blue"></button><button type="button" data-accent="#f2a900" data-accent-s="#ffc63b" style="--sw:#f2a900" aria-label="Warm Gold"></button><button type="button" data-accent="#e5386d" data-accent-s="#ff6b96" style="--sw:#e5386d" aria-label="Crimson Rose"></button><button type="button" data-accent="#12b76a" data-accent-s="#45d08f" style="--sw:#12b76a" aria-label="Mint Green"></button></div><button class="status" id="aiBadge" type="button">Checking AI…</button><button id="newBtn" hidden>New video</button></nav>
 </div></header>
 
 <style>
@@ -123,7 +144,7 @@ header nav.mainnav{margin-left:28px;gap:2px;position:relative;overflow-x:auto;sc
 @property --a{syntax:"<angle>";initial-value:0deg;inherits:false}
 @keyframes beam{to{--a:360deg}}
 .zone{border-radius:14px;background:var(--stage);color:#e8ece9;min-height:230px;display:grid;place-items:center;text-align:center;padding:24px;cursor:pointer;position:relative;overflow:hidden;transition:transform .5s var(--ease)}
-.zone::before{content:"";position:absolute;inset:0;background:radial-gradient(500px circle at var(--mx,50%) var(--my,40%),#12b76a22,transparent 50%);transition:opacity .3s}
+.zone::before{content:"";position:absolute;inset:0;background:radial-gradient(500px circle at var(--mx,50%) var(--my,40%),color-mix(in srgb,var(--mint) 18%,transparent),transparent 50%);transition:opacity .3s}
 .drop.over .zone{transform:scale(.985)}
 .zone .ic{width:52px;height:52px;border-radius:50%;border:1px solid #ffffff2a;display:grid;place-items:center;margin:0 auto 14px;transition:transform .5s var(--ease),background .3s}
 .zone:hover .ic{transform:translateY(-4px);background:#ffffff10}
@@ -164,13 +185,14 @@ header nav.mainnav{margin-left:28px;gap:2px;position:relative;overflow-x:auto;sc
       <label>Clips<select id="count"><option value="auto">Auto</option><option>3</option><option>5</option><option>8</option><option>12</option></select></label>
       <label>Format<select id="aspect"><option value="9:16">9:16 Vertical</option><option value="1:1">1:1 Square</option><option value="16:9">16:9 Wide</option></select></label>
       <label>Caption style<select id="tpl"></select></label>
-      <label>Language<select id="lang"><option value="english">English</option><option value="spanish">Spanish</option><option value="french">French</option><option value="german">German</option><option value="portuguese">Portuguese</option><option value="italian">Italian</option><option value="japanese">Japanese</option><option value="korean">Korean</option><option value="chinese">Chinese</option><option value="hindi">Hindi</option></select></label>
+      <label>Language<select id="lang"><option value="bulgarian" selected>Bulgarian (Български)</option><option value="auto">Auto-detect</option><option value="english">English</option><option value="spanish">Spanish</option><option value="french">French</option><option value="german">German</option><option value="portuguese">Portuguese</option><option value="italian">Italian</option><option value="japanese">Japanese</option><option value="korean">Korean</option><option value="chinese">Chinese</option><option value="hindi">Hindi</option></select></label>
       <label>Transcription<select id="asrQ"><option value="fast">Fast</option><option value="accurate" selected>Accurate</option><option value="best">Best (slow)</option></select></label>
       <label>Genre<select id="genre"><option value="auto">Auto</option><option>Podcast</option><option>Interview</option><option>Talking head</option><option>Educational</option><option>Sales / webinar</option><option>Vlog</option><option>Comedy</option><option>Gaming</option></select></label>
       <label class="wide">Find specific moments (optional)<input id="prompt" placeholder="e.g. every time he talks about pricing"></label>
     </div>
     <div class="row"><button class="go mag arrow" id="goBtn" type="submit" disabled><span>Get clips</span><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 8h10M9 4l4 4-4 4"/></svg></button></div>
     <div class="row"><small>Have captions already?</small><button type="button" class="linkbtn" id="srtBtn">Import .srt or .vtt</button><small id="srtName"></small></div>
+    <div id="savedProjectsBox" hidden style="margin-top:16px;padding-top:14px;border-top:1px solid var(--line);display:grid;gap:8px"><small style="color:var(--soft);font-weight:500">Recent Studio projects (from Antigravity MCP)</small><div id="savedProjectsList" style="display:flex;flex-wrap:wrap;gap:8px"></div></div>
   </form>
 </div></section>
 
@@ -391,7 +413,8 @@ header nav.mainnav{margin-left:28px;gap:2px;position:relative;overflow-x:auto;sc
           <label class="chk"><input type="checkbox" id="eUpper" checked>Uppercase</label>
           <label class="chk"><input type="checkbox" id="eFill" checked>Remove filler words</label>
           <div class="g2"><label>Position<input type="range" id="ePos" min="40" max="90" value="70"></label><label>Size<input type="range" id="eSize" min="60" max="150" value="100"></label></div>
-          <div class="trow"><label>Caption language<select id="eLangT"><option value="original">Original</option><option>Spanish</option><option>French</option><option>German</option><option>Portuguese</option><option>Italian</option><option>Japanese</option><option>Korean</option><option>Chinese (Simplified)</option><option>Hindi</option><option>Arabic</option></select></label><button id="eTranslate">Translate</button></div>
+          <label class="chk"><input type="checkbox" id="eSafeZone">Show TikTok / Reels safe zones (preview only)</label>
+          <div class="trow"><label>Caption language<select id="eLangT"><option value="original">Original</option><option>Bulgarian</option><option>English</option><option>Spanish</option><option>French</option><option>German</option><option>Portuguese</option><option>Italian</option><option>Japanese</option><option>Korean</option><option>Chinese (Simplified)</option><option>Hindi</option><option>Arabic</option></select></label><button id="eTranslate">Translate</button></div>
 
         </div>
       </div>
@@ -436,6 +459,7 @@ header nav.mainnav{margin-left:28px;gap:2px;position:relative;overflow-x:auto;sc
           <label class="chk"><input type="checkbox" id="eProg" checked>Progress bar</label>
           <p class="sec">Audio</p>
           <label class="chk"><input type="checkbox" id="eEnh" checked>Voice enhance — clearer, louder, even</label>
+          <label class="chk"><input type="checkbox" id="eStudioSound" checked>Studio Sound export — denoise + −14 LUFS loudness</label>
           <label class="chk"><input type="checkbox" id="eMusic">Background music, auto-ducked under speech</label>
           <div class="frow"><button id="eMusicBtn">Choose music file</button><small id="eMusicName" class="note"></small></div>
           <input type="file" id="eMusicFile" accept="audio/*" hidden>
@@ -716,7 +740,9 @@ kbd{font:600 12px Inter,sans-serif;min-width:26px;height:26px;padding:0 7px;disp
 <script src="vendor/mp4-muxer.js"></script>
 <script src="framereader.js"></script>
 <script src="face/face_detection.js"></script>
+<script src="bg.js"></script>
 <script src="app.js"></script>
+<script src="studio-bridge.js"></script>
 <script src="ui.js"></script>
 <script src="pwa.js"></script>
 <script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('#drop input,#drop select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>

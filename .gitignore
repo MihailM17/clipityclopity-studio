@@ -1,4 +1,7 @@
 node_modules/
 desktop/dist/
+server/target/
+.venv/
 .DS_Store
 *.log
+*.tmp

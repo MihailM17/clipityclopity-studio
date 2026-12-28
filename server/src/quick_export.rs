@@ -126,6 +126,7 @@ struct CaptionPreset {
     box_active: bool,
     pill_bg: bool,
     karaoke_fill: bool,
+    active_pop: f32, // scale boost for currently spoken word (matches web app's activeScale "pop"!)
     scale_factor: f32,
     font_kind: FontKind,
 }
@@ -146,6 +147,7 @@ fn preset_for(style: &str) -> CaptionPreset {
             box_active: false,
             pill_bg: false,
             karaoke_fill: false,
+            active_pop: 1.15,
             scale_factor: 1.04,
             font_kind: FontKind::Russo,
         },
@@ -155,6 +157,7 @@ fn preset_for(style: &str) -> CaptionPreset {
             box_active: true,
             pill_bg: false,
             karaoke_fill: false,
+            active_pop: 1.06,
             scale_factor: 1.06,
             font_kind: FontKind::Oswald,
         },
@@ -164,6 +167,7 @@ fn preset_for(style: &str) -> CaptionPreset {
             box_active: false,
             pill_bg: true,
             karaoke_fill: false,
+            active_pop: 1.0,
             scale_factor: 0.78,
             font_kind: FontKind::Inter,
         },
@@ -173,6 +177,7 @@ fn preset_for(style: &str) -> CaptionPreset {
             box_active: false,
             pill_bg: false,
             karaoke_fill: false,
+            active_pop: 1.04,
             scale_factor: 1.12,
             font_kind: FontKind::Oswald,
         },
@@ -182,17 +187,19 @@ fn preset_for(style: &str) -> CaptionPreset {
             box_active: false,
             pill_bg: false,
             karaoke_fill: true,
+            active_pop: 1.05,
             scale_factor: 0.88,
             font_kind: FontKind::Montserrat,
         },
         _ => CaptionPreset {
-            // hustle (default)
+            // "hustle" / "pop" — exact match to the web app's default Pop caption style (no dark background box!)
             per_group: 3,
             upper: true,
             box_active: false,
             pill_bg: false,
             karaoke_fill: false,
-            scale_factor: 1.0,
+            active_pop: 1.12,
+            scale_factor: 1.02,
             font_kind: FontKind::Montserrat,
         },
     }
@@ -781,6 +788,14 @@ fn draw_caption_group(
                     0.96,
                 );
                 draw_text_plain(img, font, txt, x, baseline_y, px, [14, 14, 14], 1.0);
+            } else if is_active && preset.active_pop > 1.01 {
+                // Pop the currently spoken word larger & centered around its slot (matches web app Hustle/Pop!)
+                let pop_px = px * preset.active_pop;
+                let pop_mw = measure_text(font, txt, pop_px);
+                let pop_x = x - (pop_mw - mw) * 0.5;
+                let pop_y = baseline_y + (pop_px - px) * 0.25;
+                let pop_stroke = ((pop_px * 0.105).round() as i32).clamp(4, 11);
+                draw_text_stroked(img, font, txt, pop_x, pop_y, pop_px, fill, pop_stroke);
             } else {
                 draw_text_stroked(img, font, txt, x, baseline_y, px, fill, stroke_r);
             }

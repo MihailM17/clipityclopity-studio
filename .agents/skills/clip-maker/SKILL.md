@@ -50,7 +50,7 @@ Pick per-clip settings deliberately based on the content:
 - **Audio Mode (`audio_mode`):**
   - `"voice"` (podcasts, talking heads, noisy vlogs): gentle denoise + warm leveling + `-14 LUFS` + conservative dead-air tightening (`tighten_pauses: true`, keeps 0.24s breathing room so audio stays natural!).
   - `"cinema"` (music-heavy edits, trailers, orchestral scores): `-14 LUFS` transparent leveling only (`tighten_pauses: false`), preserving rich music and bass!
-- **Caption Style (`o.tpl`):** `hustle`, `bounce`, `highlight`, `clean` (great for podcasts/interviews), `cinema`, or `karaoke`.
+- **Caption Style (`o.tpl`):** ALWAYS default to **`hustle`** (the user's preferred Pop style: bold Montserrat Black uppercase, crisp outline, active word pops larger in gold, NO background box!). Only use `bounce`, `highlight`, `clean`, `cinema`, or `karaoke` if explicitly asked.
 
 ### 6. Push, Open Studio & Fast Direct Export
 1. Push clips via `set_clips({ project_id, clips })`.

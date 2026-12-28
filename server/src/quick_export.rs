@@ -1,4 +1,4 @@
-use crate::export::STUDIO_SOUND_FILTER;
+use crate::export::{CINEMA_SOUND_FILTER, STUDIO_SOUND_FILTER};
 use crate::media::resolve_bin;
 use crate::store::{ensure_dirs, exports_dir, load_project, sanitize_filename, unique_path, Project};
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
@@ -11,21 +11,54 @@ use std::path::{Path, PathBuf};
 use tokio::process::Command;
 
 #[derive(Debug, Clone, Deserialize)]
+pub struct CamBox {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    #[serde(default = "default_cam_split")]
+    pub split: f64,
+}
+fn default_cam_split() -> f64 {
+    38.0
+}
+
+#[derive(Debug, Clone, Deserialize)]
 pub struct QuickExportOpts {
     #[serde(default = "default_aspect")]
     pub aspect: String,
+    /// "fill" | "gaming" | "split" | "fit" | "auto"
+    #[serde(default = "default_layout")]
+    pub layout: String,
+    /// Optional caption preset override: "hustle" | "bounce" | "highlight" | "clean" | "cinema" | "karaoke"
+    #[serde(default)]
+    pub caption_style: Option<String>,
+    /// "voice" (denoise + gentle comp + -14 LUFS) | "cinema" (-14 LUFS only, keeps music rich) | "raw"
+    #[serde(default)]
+    pub audio_mode: Option<String>,
+    /// Legacy boolean kept for backwards compatibility
     #[serde(default = "default_true")]
     pub studio_sound: bool,
+    /// Automatically tighten dead pauses > 0.78s (leaving natural 0.24s breathing cushion)
+    #[serde(default = "default_true")]
+    pub tighten_pauses: bool,
     #[serde(default = "default_true")]
     pub burn_captions: bool,
     #[serde(default = "default_true")]
     pub burn_hook: bool,
     #[serde(default = "default_true")]
     pub write_srt: bool,
+    #[serde(default)]
+    pub watermark: bool,
+    #[serde(default)]
+    pub cam_box: Option<CamBox>,
 }
 
 fn default_aspect() -> String {
     "9:16".to_string()
+}
+fn default_layout() -> String {
+    "auto".to_string()
 }
 fn default_true() -> bool {
     true
@@ -35,10 +68,16 @@ impl Default for QuickExportOpts {
     fn default() -> Self {
         Self {
             aspect: "9:16".into(),
+            layout: "auto".into(),
+            caption_style: None,
+            audio_mode: None,
             studio_sound: true,
+            tighten_pauses: true,
             burn_captions: true,
             burn_hook: true,
             write_srt: true,
+            watermark: false,
+            cam_box: None,
         }
     }
 }
@@ -47,6 +86,8 @@ impl Default for QuickExportOpts {
 pub struct QuickExportResult {
     pub clip_id: String,
     pub title: String,
+    pub layout: String,
+    pub audio_mode: String,
     pub mp4_path: String,
     pub mp4_name: String,
     pub size_bytes: u64,
@@ -76,6 +117,85 @@ struct CaptionGroup {
     words: Vec<TimedWord>,
     start: f64,
     end: f64,
+}
+
+#[derive(Clone, Copy)]
+struct CaptionPreset {
+    per_group: usize,
+    upper: bool,
+    box_active: bool,
+    pill_bg: bool,
+    karaoke_fill: bool,
+    scale_factor: f32,
+    font_kind: FontKind,
+}
+
+#[derive(Clone, Copy)]
+enum FontKind {
+    Montserrat,
+    Oswald,
+    Russo,
+    Inter,
+}
+
+fn preset_for(style: &str) -> CaptionPreset {
+    match style.to_lowercase().as_str() {
+        "bounce" => CaptionPreset {
+            per_group: 2,
+            upper: true,
+            box_active: false,
+            pill_bg: false,
+            karaoke_fill: false,
+            scale_factor: 1.04,
+            font_kind: FontKind::Russo,
+        },
+        "highlight" => CaptionPreset {
+            per_group: 3,
+            upper: true,
+            box_active: true,
+            pill_bg: false,
+            karaoke_fill: false,
+            scale_factor: 1.06,
+            font_kind: FontKind::Oswald,
+        },
+        "clean" | "deepdive" => CaptionPreset {
+            per_group: 6,
+            upper: false,
+            box_active: false,
+            pill_bg: true,
+            karaoke_fill: false,
+            scale_factor: 0.78,
+            font_kind: FontKind::Inter,
+        },
+        "cinema" => CaptionPreset {
+            per_group: 3,
+            upper: true,
+            box_active: false,
+            pill_bg: false,
+            karaoke_fill: false,
+            scale_factor: 1.12,
+            font_kind: FontKind::Oswald,
+        },
+        "karaoke" => CaptionPreset {
+            per_group: 5,
+            upper: false,
+            box_active: false,
+            pill_bg: false,
+            karaoke_fill: true,
+            scale_factor: 0.88,
+            font_kind: FontKind::Montserrat,
+        },
+        _ => CaptionPreset {
+            // hustle (default)
+            per_group: 3,
+            upper: true,
+            box_active: false,
+            pill_bg: false,
+            karaoke_fill: false,
+            scale_factor: 1.0,
+            font_kind: FontKind::Montserrat,
+        },
+    }
 }
 
 fn norm_word(s: &str) -> String {
@@ -125,6 +245,42 @@ pub fn extract_keep_segs(clip: &Value) -> Vec<KeepSeg> {
     }
     segs.sort_by(|x, y| x.a.partial_cmp(&y.a).unwrap_or(std::cmp::Ordering::Equal));
     segs
+}
+
+/// Conservatively tightens long unnatural silences (> 0.78s) inside kept segments while preserving a
+/// natural 0.24s breathing cushion on each side so speech stays natural and whole.
+pub fn tighten_segs_around_silences(segs: Vec<KeepSeg>, silences: &[[f64; 2]]) -> Vec<KeepSeg> {
+    const MIN_SILENCE: f64 = 0.78;
+    const PAD: f64 = 0.24;
+    let mut out = Vec::new();
+    for seg in segs {
+        let mut cursor = seg.a;
+        for &[sa, sb] in silences {
+            if sb <= cursor || sa >= seg.b {
+                continue;
+            }
+            let cut_a = (sa + PAD).max(cursor);
+            let cut_b = (sb - PAD).min(seg.b);
+            if (sb - sa) >= MIN_SILENCE && cut_b - cut_a >= 0.30 {
+                if cut_a - cursor >= 0.25 {
+                    out.push(KeepSeg {
+                        a: cursor,
+                        b: cut_a,
+                        speed: seg.speed,
+                    });
+                }
+                cursor = cut_b;
+            }
+        }
+        if seg.b - cursor >= 0.20 {
+            out.push(KeepSeg {
+                a: cursor,
+                b: seg.b,
+                speed: seg.speed,
+            });
+        }
+    }
+    out
 }
 
 /// Maps a source video timestamp into the spliced output timeline if it falls within a kept segment.
@@ -253,7 +409,7 @@ fn build_srt(groups: &[CaptionGroup]) -> String {
     out
 }
 
-/* ---------- Pure Rust Cyrillic Caption & Hook Banner Rasterizer (ab_glyph -> RGBA PNG) ---------- */
+/* ---------- Pure Rust Cyrillic Caption & Hook Banner Rasterizer ---------- */
 
 fn blend_px(img: &mut RgbaImage, x: i32, y: i32, color: [u8; 3], alpha: f32) {
     if x < 0 || y < 0 || x >= img.width() as i32 || y >= img.height() as i32 || alpha <= 0.002 {
@@ -389,28 +545,30 @@ fn draw_text_stroked(
         [0, 0, 0],
         0.45,
     );
-    let step = (stroke_r / 2).max(1);
-    let r2 = (stroke_r * stroke_r) as f32;
-    let mut dy = -stroke_r;
-    while dy <= stroke_r {
-        let mut dx = -stroke_r;
-        while dx <= stroke_r {
-            let d2 = (dx * dx + dy * dy) as f32;
-            if d2 <= r2 && (dx != 0 || dy != 0) {
-                draw_text_plain(
-                    img,
-                    font,
-                    text,
-                    x_start + dx as f32,
-                    baseline_y + dy as f32,
-                    px,
-                    [0, 0, 0],
-                    0.95,
-                );
+    if stroke_r > 0 {
+        let step = (stroke_r / 2).max(1);
+        let r2 = (stroke_r * stroke_r) as f32;
+        let mut dy = -stroke_r;
+        while dy <= stroke_r {
+            let mut dx = -stroke_r;
+            while dx <= stroke_r {
+                let d2 = (dx * dx + dy * dy) as f32;
+                if d2 <= r2 && (dx != 0 || dy != 0) {
+                    draw_text_plain(
+                        img,
+                        font,
+                        text,
+                        x_start + dx as f32,
+                        baseline_y + dy as f32,
+                        px,
+                        [0, 0, 0],
+                        0.95,
+                    );
+                }
+                dx += step;
             }
-            dx += step;
+            dy += step;
         }
-        dy += step;
     }
     draw_text_plain(img, font, text, x_start, baseline_y, px, fill, 1.0);
 }
@@ -473,7 +631,7 @@ fn draw_hook_banner(
     let y0 = (h as f32) * 0.135;
 
     fill_rounded_rect(img, x0 + 4.0, y0 + 8.0, box_w, box_h, px * 0.36, [0, 0, 0], 0.35);
-    fill_rounded_rect(img, x0, y0, box_w, box_h, px * 0.36, [255, 255, 255], 0.98);
+    fill_rounded_rect(img, x0, y0, box_w, box_h, px * 0.36, [251, 241, 224], 0.98);
     fill_rounded_rect(
         img,
         x0 + px * 0.15,
@@ -491,10 +649,11 @@ fn draw_hook_banner(
         let lw = measure_text(font, line, px);
         let lx = ((w as f32) - lw) * 0.5;
         let ly = y0 + pad_y + (i as f32) * lh + asc * 0.92;
-        draw_text_plain(img, font, line, lx, ly, px, [14, 16, 15], 1.0);
+        draw_text_plain(img, font, line, lx, ly, px, [28, 12, 14], 1.0);
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_caption_group(
     img: &mut RgbaImage,
     font: &FontRef,
@@ -504,17 +663,28 @@ fn draw_caption_group(
     h: u32,
     hi: [u8; 3],
     hi2: [u8; 3],
-    box_style: bool,
+    preset: CaptionPreset,
+    y_ratio: f32,
 ) {
-    let mut px = (w as f32) * 0.076;
+    let mut px = (w as f32) * 0.074 * preset.scale_factor;
     let max_w = (w as f32) * 0.80;
-    let upper_words: Vec<String> = group.words.iter().map(|wd| wd.text.to_uppercase()).collect();
+    let words_txt: Vec<String> = group
+        .words
+        .iter()
+        .map(|wd| {
+            if preset.upper {
+                wd.text.to_uppercase()
+            } else {
+                wd.text.clone()
+            }
+        })
+        .collect();
     let space = measure_text(font, " ", px).max(px * 0.30);
 
     let mut lines: Vec<Vec<usize>> = Vec::new();
     let mut cur = Vec::new();
     let mut lw = 0.0f32;
-    for (idx, txt) in upper_words.iter().enumerate() {
+    for (idx, txt) in words_txt.iter().enumerate() {
         let mw = measure_text(font, txt, px);
         if lw + mw > max_w && !cur.is_empty() {
             lines.push(std::mem::take(&mut cur));
@@ -532,7 +702,7 @@ fn draw_caption_group(
         .map(|idxs| {
             let sum: f32 = idxs
                 .iter()
-                .map(|&i| measure_text(font, &upper_words[i], px))
+                .map(|&i| measure_text(font, &words_txt[i], px))
                 .sum();
             sum + space * (idxs.len().saturating_sub(1) as f32)
         })
@@ -543,32 +713,54 @@ fn draw_caption_group(
 
     let space = measure_text(font, " ", px).max(px * 0.30);
     let lh = px * 1.24;
-    let cy = (h as f32) * 0.68;
+    let cy = (h as f32) * y_ratio;
     let scaled = font.as_scaled(PxScale::from(px));
     let asc = scaled.ascent();
-    let stroke_r = ((px * 0.095).round() as i32).clamp(3, 10);
+    let stroke_r = if preset.pill_bg {
+        0
+    } else {
+        ((px * 0.095).round() as i32).clamp(3, 10)
+    };
 
     let total_h = lines.len() as f32 * lh;
     let start_y = cy - total_h * 0.5;
+
+    if preset.pill_bg {
+        let bw = (widest.min(max_w) + px * 1.1).min(w as f32 * 0.90);
+        let bh = total_h + px * 0.65;
+        fill_rounded_rect(
+            img,
+            ((w as f32) - bw) * 0.5,
+            start_y - px * 0.25,
+            bw,
+            bh,
+            px * 0.35,
+            [18, 12, 13],
+            0.72,
+        );
+    }
 
     let mut kw_alt = 0usize;
     for (li, idxs) in lines.iter().enumerate() {
         let line_w: f32 = idxs
             .iter()
-            .map(|&i| measure_text(font, &upper_words[i], px))
+            .map(|&i| measure_text(font, &words_txt[i], px))
             .sum::<f32>()
             + space * (idxs.len().saturating_sub(1) as f32);
         let mut x = ((w as f32) - line_w) * 0.5;
         let baseline_y = start_y + (li as f32) * lh + asc * 0.92;
 
         for &wi in idxs {
-            let txt = &upper_words[wi];
+            let txt = &words_txt[wi];
             let mw = measure_text(font, txt, px);
             let is_active = active_word_idx == Some(wi);
+            let is_spoken = active_word_idx.map(|a| wi <= a).unwrap_or(false);
             let is_kw = group.words[wi].is_kw;
 
             let mut fill = [255, 255, 255];
-            if is_active {
+            if preset.karaoke_fill && is_spoken {
+                fill = hi;
+            } else if is_active {
                 fill = hi;
             }
             if is_kw {
@@ -576,7 +768,7 @@ fn draw_caption_group(
                 kw_alt += 1;
             }
 
-            if box_style && is_active {
+            if preset.box_active && is_active {
                 let pad = px * 0.18;
                 fill_rounded_rect(
                     img,
@@ -588,7 +780,7 @@ fn draw_caption_group(
                     if is_kw { hi2 } else { hi },
                     0.96,
                 );
-                draw_text_plain(img, font, txt, x, baseline_y, px, [10, 10, 10], 1.0);
+                draw_text_plain(img, font, txt, x, baseline_y, px, [14, 14, 14], 1.0);
             } else {
                 draw_text_stroked(img, font, txt, x, baseline_y, px, fill, stroke_r);
             }
@@ -597,11 +789,17 @@ fn draw_caption_group(
     }
 }
 
-fn load_cyrillic_font(web_root: &Path) -> Result<Vec<u8>> {
+fn load_font_bytes(web_root: &Path, kind: FontKind) -> Result<Vec<u8>> {
+    let primary = match kind {
+        FontKind::Montserrat => "fonts/Montserrat-Black.ttf",
+        FontKind::Oswald => "fonts/Oswald-Bold.ttf",
+        FontKind::Russo => "fonts/RussoOne-Regular.ttf",
+        FontKind::Inter => "fonts/Inter-Bold.ttf",
+    };
     let candidates = [
+        web_root.join(primary),
         web_root.join("fonts/Montserrat-Black.ttf"),
         PathBuf::from("/System/Library/Fonts/Supplemental/Arial Bold.ttf"),
-        PathBuf::from("/System/Library/Fonts/Helvetica.ttc"),
     ];
     for c in candidates {
         if c.exists() {
@@ -611,7 +809,84 @@ fn load_cyrillic_font(web_root: &Path) -> Result<Vec<u8>> {
     bail!("No Cyrillic TTF font found in {}/fonts/", web_root.display());
 }
 
-/// Renders a single clip (including context-aware multi-cut `segs`!) directly in Rust + VideoToolbox.
+/// Builds the FFmpeg video reframing filtergraph for fill / gaming / split / fit layouts.
+fn build_layout_filter(
+    layout: &str,
+    in_label: &str,
+    out_label: &str,
+    out_w: u32,
+    out_h: u32,
+    center_x: f64,
+    cam_box: Option<&CamBox>,
+) -> String {
+    match layout {
+        "gaming" => {
+            let cb = cam_box.cloned().unwrap_or(CamBox {
+                x: 0.72,
+                y: 0.02,
+                w: 0.26,
+                h: 0.26,
+                split: 38.0,
+            });
+            let top_h = (((out_h as f64) * (cb.split.clamp(22.0, 55.0) / 100.0)).round() as u32) & !1;
+            let bot_h = out_h.saturating_sub(top_h);
+            format!(
+                "[{in_l}]split=2[gcam][ggame];\
+                 [gcam]crop=iw*{cw:.4}:ih*{ch:.4}:iw*{cx:.4}:ih*{cy:.4},scale={w}:{th}:force_original_aspect_ratio=increase,crop={w}:{th}[top];\
+                 [ggame]scale={w}:{bh}:force_original_aspect_ratio=increase,crop={w}:{bh}[bot];\
+                 [top][bot]vstack=inputs=2,drawbox=x=0:y={dy}:w={w}:h=6:color=0x8e1b24@0.95:t=fill[{out_l}]",
+                in_l = in_label,
+                cw = cb.w.clamp(0.08, 0.95),
+                ch = cb.h.clamp(0.08, 0.95),
+                cx = cb.x.clamp(0.0, 0.92),
+                cy = cb.y.clamp(0.0, 0.92),
+                w = out_w,
+                th = top_h,
+                bh = bot_h,
+                dy = top_h.saturating_sub(3),
+                out_l = out_label,
+            )
+        }
+        "split" => {
+            let half_h = (out_h / 2) & !1;
+            format!(
+                "[{in_l}]split=2[sl][sr];\
+                 [sl]crop=iw*0.5:ih:0:0,scale={w}:{hh}:force_original_aspect_ratio=increase,crop={w}:{hh}[top];\
+                 [sr]crop=iw*0.5:ih:iw*0.5:0,scale={w}:{hh}:force_original_aspect_ratio=increase,crop={w}:{hh}[bot];\
+                 [top][bot]vstack=inputs=2,drawbox=x=0:y={dy}:w={w}:h=6:color=0x8e1b24@0.95:t=fill[{out_l}]",
+                in_l = in_label,
+                w = out_w,
+                hh = half_h,
+                dy = half_h.saturating_sub(3),
+                out_l = out_label,
+            )
+        }
+        "fit" => {
+            format!(
+                "[{in_l}]split=2[fbg][ffg];\
+                 [fbg]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},gblur=sigma=28,eq=brightness=-0.18[bgb];\
+                 [ffg]scale={w}:{h}:force_original_aspect_ratio=decrease[fgb];\
+                 [bgb][fgb]overlay=(W-w)/2:(H-h)/2[{out_l}]",
+                in_l = in_label,
+                w = out_w,
+                h = out_h,
+                out_l = out_label,
+            )
+        }
+        _ => {
+            format!(
+                "[{in_l}]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}:(iw-{w})*{cx:.3}:(ih-{h})*0.42[{out_l}]",
+                in_l = in_label,
+                w = out_w,
+                h = out_h,
+                cx = center_x,
+                out_l = out_label,
+            )
+        }
+    }
+}
+
+/// Renders a single clip directly in Rust + Apple Silicon VideoToolbox (no browser required!).
 pub async fn quick_export_clip(
     project_id: &str,
     clip_id: &str,
@@ -628,9 +903,30 @@ pub async fn quick_export_clip(
         .ok_or_else(|| anyhow!("Clip '{}' not found in project '{}'", clip_id, project_id))?
         .clone();
 
-    let segs = extract_keep_segs(&clip);
+    let mut segs = extract_keep_segs(&clip);
     if segs.is_empty() {
         bail!("Clip '{}' has no valid kept segments", clip_id);
+    }
+
+    // Resolve audio mode ("voice" | "cinema" | "raw")
+    let audio_mode = if let Some(ref m) = opts.audio_mode {
+        m.to_lowercase()
+    } else if clip["o"]["studioSound"].as_bool() == Some(false) || !opts.studio_sound {
+        "cinema".to_string()
+    } else {
+        "voice".to_string()
+    };
+
+    // Conservatively tighten long dead silences (> 0.78s) when in voice mode + tighten_pauses enabled
+    let should_tighten = opts.tighten_pauses
+        && audio_mode == "voice"
+        && !proj.segments.is_empty()
+        && !proj.silences.is_empty();
+    if should_tighten {
+        let tightened = tighten_segs_around_silences(segs.clone(), &proj.silences);
+        if !tightened.is_empty() {
+            segs = tightened;
+        }
     }
 
     let first_a = segs.first().unwrap().a;
@@ -641,10 +937,42 @@ pub async fn quick_export_clip(
     let title = clip["title"].as_str().unwrap_or("clip").to_string();
     let hook_text = clip["hookText"].as_str().unwrap_or(&title).to_string();
 
-    let tpl = clip["o"]["tpl"].as_str().unwrap_or("hustle");
+    // Resolve layout ("fill" | "gaming" | "split" | "fit")
+    let clip_layout = clip["o"]["layout"].as_str().unwrap_or("auto");
+    let resolved_layout = if opts.layout != "auto" {
+        opts.layout.as_str()
+    } else if clip_layout != "auto" {
+        clip_layout
+    } else if opts.cam_box.is_some() || clip["o"]["camBox"].is_object() {
+        "gaming"
+    } else {
+        "fill"
+    };
+
+    // Resolve camBox from opts or saved clip metadata
+    let effective_cam: Option<CamBox> = opts.cam_box.clone().or_else(|| {
+        let cb = &clip["o"]["camBox"];
+        if cb.is_object() {
+            Some(CamBox {
+                x: cb["x"].as_f64().unwrap_or(0.72),
+                y: cb["y"].as_f64().unwrap_or(0.02),
+                w: cb["w"].as_f64().unwrap_or(0.26),
+                h: cb["h"].as_f64().unwrap_or(0.26),
+                split: clip["o"]["camSplit"].as_f64().unwrap_or(38.0),
+            })
+        } else {
+            None
+        }
+    });
+
+    let style_name = opts
+        .caption_style
+        .as_deref()
+        .or_else(|| clip["o"]["tpl"].as_str())
+        .unwrap_or("hustle");
+    let preset = preset_for(style_name);
     let hi = parse_hex_color(clip["o"]["hi"].as_str().unwrap_or("#ffd600"), [255, 214, 0]);
     let hi2 = parse_hex_color(clip["o"]["hi2"].as_str().unwrap_or("#2bff88"), [43, 255, 136]);
-    let box_style = tpl == "highlight";
 
     let (out_w, out_h): (u32, u32) = match opts.aspect.as_str() {
         "1:1" => (1080, 1080),
@@ -653,12 +981,7 @@ pub async fn quick_export_clip(
     };
 
     let words = collect_clip_words(&proj, &clip, &segs);
-    let per_group = match tpl {
-        "bounce" => 2,
-        "karaoke" | "deepdive" | "clean" => 5,
-        _ => 3,
-    };
-    let groups = group_words(words, per_group);
+    let groups = group_words(words, preset.per_group);
 
     let out_dir = exports_dir();
     let stem = sanitize_filename(&title);
@@ -675,25 +998,35 @@ pub async fn quick_export_clip(
     let tmp_dir = std::env::temp_dir().join(format!("cm_qexp_{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&tmp_dir)?;
 
-    let use_overlay = opts.burn_captions || opts.burn_hook;
+    let has_caps = opts.burn_captions && !groups.is_empty();
+    let use_overlay = has_caps || opts.burn_hook;
     let concat_path = tmp_dir.join("overlay.ffconcat");
 
+    // Position captions cleanly at the divider for split/gaming layouts, or 68% safe zone for fill
+    let caption_y_ratio: f32 = match resolved_layout {
+        "split" => 0.50,
+        "gaming" => (effective_cam.as_ref().map(|c| c.split).unwrap_or(38.0) as f32 / 100.0) + 0.04,
+        _ => 0.68,
+    };
+
     if use_overlay {
-        let font_bytes = load_cyrillic_font(web_root)?;
+        let cap_font_bytes = load_font_bytes(web_root, preset.font_kind)?;
+        let hook_font_bytes = load_font_bytes(web_root, FontKind::Oswald)?;
         let hook_str = if opts.burn_hook { Some(hook_text.clone()) } else { None };
-        let burn_caps = opts.burn_captions;
         let tmp_clone = tmp_dir.clone();
         let concat_clone = concat_path.clone();
 
         tokio::task::spawn_blocking(move || -> Result<()> {
-            let font = FontRef::try_from_slice(&font_bytes)
-                .map_err(|e| anyhow!("Invalid font: {:?}", e))?;
+            let cap_font = FontRef::try_from_slice(&cap_font_bytes)
+                .map_err(|e| anyhow!("Invalid caption font: {:?}", e))?;
+            let hook_font = FontRef::try_from_slice(&hook_font_bytes)
+                .map_err(|e| anyhow!("Invalid hook font: {:?}", e))?;
 
             let mut cuts: Vec<f64> = vec![0.0, dur];
             if hook_str.is_some() && 3.0 < dur {
                 cuts.push(3.0);
             }
-            if burn_caps {
+            if has_caps {
                 for g in &groups {
                     cuts.push(g.start.clamp(0.0, dur));
                     cuts.push((g.end + 0.35).min(dur));
@@ -726,17 +1059,26 @@ pub async fn quick_export_clip(
                 let mut img = RgbaImage::new(out_w, out_h);
                 if let Some(ref ht) = hook_str {
                     if tm < 3.0 {
-                        draw_hook_banner(&mut img, &font, ht, out_w, out_h, hi);
+                        draw_hook_banner(&mut img, &hook_font, ht, out_w, out_h, [142, 27, 36]);
                     }
                 }
-                if burn_caps {
+                if has_caps {
                     if let Some(g) = groups.iter().find(|g| tm >= g.start && tm < g.end + 0.35) {
                         let active = g
                             .words
                             .iter()
                             .position(|w| tm >= w.start && tm <= w.end + 0.04);
                         draw_caption_group(
-                            &mut img, &font, g, active, out_w, out_h, hi, hi2, box_style,
+                            &mut img,
+                            &cap_font,
+                            g,
+                            active,
+                            out_w,
+                            out_h,
+                            hi,
+                            hi2,
+                            preset,
+                            caption_y_ratio,
                         );
                     }
                 }
@@ -768,10 +1110,8 @@ pub async fn quick_export_clip(
         })
         .unwrap_or(0.5);
 
-    let crop_scale = format!(
-        "scale={}:{}:force_original_aspect_ratio=increase,crop={}:{}:(iw-{})*{:.3}:(ih-{})*0.42",
-        out_w, out_h, out_w, out_h, out_w, center_x, out_h
-    );
+    let wm_path = web_root.join("icons/clipityclopity-watermark.png");
+    let use_wm = opts.watermark && wm_path.exists();
 
     let ffmpeg = resolve_bin("ffmpeg");
     let mut cmd = Command::new(ffmpeg);
@@ -789,20 +1129,41 @@ pub async fn quick_export_clip(
         &proj.video_path,
     ]);
 
-    if use_overlay {
+    let mut next_input_idx = 1usize;
+    let ov_idx = if use_overlay {
         cmd.args(["-f", "concat", "-safe", "0", "-i"])
             .arg(&concat_path);
-    }
+        let idx = next_input_idx;
+        next_input_idx += 1;
+        Some(idx)
+    } else {
+        None
+    };
+    let wm_idx = if use_wm {
+        cmd.arg("-i").arg(&wm_path);
+        let idx = next_input_idx;
+        Some(idx)
+    } else {
+        None
+    };
+
+    let audio_filter = match audio_mode.as_str() {
+        "voice" => Some(STUDIO_SOUND_FILTER),
+        "cinema" => Some(CINEMA_SOUND_FILTER),
+        _ => None,
+    };
+
+    let mut fc = String::new();
+    let v_src_label: String;
+    let a_src_label: String;
 
     if multi_cut {
-        // Splice kept segments cleanly with 8ms anti-click audio crossfades across jump cuts!
-        let mut fc = String::new();
         let mut concat_inputs = String::new();
         for (k, s) in segs.iter().enumerate() {
             let ra = (s.a - first_a).max(0.0);
             let rb = (s.b - first_a).max(ra + 0.05);
             let sdur = (rb - ra) / s.speed;
-            let fade_out_st = (sdur - 0.008).max(0.0);
+            let fade_out_st = (sdur - 0.010).max(0.0);
             let speed_v = if (s.speed - 1.0).abs() > 0.01 {
                 format!("*(1/{:.4})", s.speed)
             } else {
@@ -818,7 +1179,7 @@ pub async fn quick_export_clip(
                 ra, rb, speed_v, k
             ));
             fc.push_str(&format!(
-                "[0:a]atrim=start={:.3}:end={:.3},asetpts=PTS-STARTPTS{},afade=t=in:d=0.008,afade=t=out:st={:.3}:d=0.008[a{}];",
+                "[0:a]atrim=start={:.3}:end={:.3},asetpts=PTS-STARTPTS{},afade=t=in:d=0.010,afade=t=out:st={:.3}:d=0.010[a{}];",
                 ra, rb, speed_a, fade_out_st, k
             ));
             concat_inputs.push_str(&format!("[v{}][a{}]", k, k));
@@ -828,32 +1189,56 @@ pub async fn quick_export_clip(
             concat_inputs,
             segs.len()
         ));
-        if use_overlay {
-            fc.push_str(&format!(
-                "[vcat]{}[bg];[bg][1:v]overlay=0:0:shortest=1,format=yuv420p[v];",
-                crop_scale
-            ));
-        } else {
-            fc.push_str(&format!("[vcat]{},format=yuv420p[v];", crop_scale));
-        }
-        if opts.studio_sound {
-            fc.push_str(&format!("[acat]{}[a]", STUDIO_SOUND_FILTER));
-        } else {
-            fc.push_str("[acat]anull[a]");
-        }
-        cmd.args(["-filter_complex", &fc, "-map", "[v]", "-map", "[a]"]);
+        v_src_label = "vcat".to_string();
+        a_src_label = "acat".to_string();
     } else {
-        if use_overlay {
-            let fc = format!(
-                "[0:v]{}[bg];[bg][1:v]overlay=0:0:shortest=1,format=yuv420p[v]",
-                crop_scale
-            );
-            cmd.args(["-filter_complex", &fc, "-map", "[v]", "-map", "0:a?"]);
+        v_src_label = "0:v".to_string();
+        a_src_label = "0:a".to_string();
+    }
+
+    // Apply layout reframing (fill | gaming | split | fit)
+    fc.push_str(&build_layout_filter(
+        resolved_layout,
+        &v_src_label,
+        "vlay",
+        out_w,
+        out_h,
+        center_x,
+        effective_cam.as_ref(),
+    ));
+    fc.push(';');
+    let mut cur_v = "vlay".to_string();
+
+    if let Some(oi) = ov_idx {
+        fc.push_str(&format!(
+            "[{}][{}:v]overlay=0:0:shortest=1[vov];",
+            cur_v, oi
+        ));
+        cur_v = "vov".to_string();
+    }
+    if let Some(wi) = wm_idx {
+        let wm_w = (out_w as f32 * 0.12).round() as u32;
+        fc.push_str(&format!(
+            "[{wi}:v]scale={ww}:-1,format=rgba,colorchannelmixer=aa=0.82[wm];[{cv}][wm]overlay=W-w-44:44[vwm];",
+            wi = wi,
+            ww = wm_w,
+            cv = cur_v
+        ));
+        cur_v = "vwm".to_string();
+    }
+    fc.push_str(&format!("[{}]format=yuv420p[vout]", cur_v));
+
+    if multi_cut {
+        if let Some(af) = audio_filter {
+            fc.push_str(&format!(";[{}]{}[aout]", a_src_label, af));
         } else {
-            cmd.args(["-vf", &format!("{},format=yuv420p", crop_scale)]);
+            fc.push_str(&format!(";[{}]anull[aout]", a_src_label));
         }
-        if opts.studio_sound {
-            cmd.args(["-af", STUDIO_SOUND_FILTER]);
+        cmd.args(["-filter_complex", &fc, "-map", "[vout]", "-map", "[aout]"]);
+    } else {
+        cmd.args(["-filter_complex", &fc, "-map", "[vout]", "-map", "0:a?"]);
+        if let Some(af) = audio_filter {
+            cmd.args(["-af", af]);
         }
     }
 
@@ -906,6 +1291,8 @@ pub async fn quick_export_clip(
     Ok(QuickExportResult {
         clip_id: clip_id.to_string(),
         title,
+        layout: resolved_layout.to_string(),
+        audio_mode,
         mp4_path: mp4_path.to_string_lossy().to_string(),
         mp4_name,
         size_bytes,
@@ -933,11 +1320,18 @@ mod tests {
         });
         let segs = extract_keep_segs(&clip);
         assert_eq!(segs.len(), 2);
-        // Word inside kept piece 1 (11.0-12.0 -> 1.0-2.0)
         assert_eq!(map_word_to_output(11.0, 12.0, &segs), Some((1.0, 2.0)));
-        // Word inside DELETED middle (15.0-18.0 -> None!)
         assert_eq!(map_word_to_output(15.0, 18.0, &segs), None);
-        // Word inside kept piece 2 (22.0-23.0 -> 4.0 + 2.0 = 6.0-7.0)
         assert_eq!(map_word_to_output(22.0, 23.0, &segs), Some((6.0, 7.0)));
+    }
+
+    #[test]
+    fn test_tighten_silences_preserves_breathing_cushion() {
+        let segs = vec![KeepSeg { a: 0.0, b: 10.0, speed: 1.0 }];
+        // 2.0s dead silence from 3.0 to 5.0 -> should cut 3.24..4.76, keeping 0..3.24 and 4.76..10.0
+        let tightened = tighten_segs_around_silences(segs, &[[3.0, 5.0]]);
+        assert_eq!(tightened.len(), 2);
+        assert!((tightened[0].b - 3.24).abs() < 0.01);
+        assert!((tightened[1].a - 4.76).abs() < 0.01);
     }
 }

@@ -1,7 +1,7 @@
 use crate::export::{export_stream_ws, save_export_srt, upload_export_audio};
 use crate::media::{
     detect_scene_cuts, download_url, ensure_browser_playable, extract_audio_slice, extract_snippet,
-    resolve_bin,
+    extract_storyboard, resolve_bin,
 };
 use crate::quick_export::{quick_export_clip, QuickExportOpts};
 use crate::store::{
@@ -66,6 +66,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/projects/:id/clips", post(api_set_clips))
         .route("/api/projects/:id/clips/:clip_id", patch(api_update_clip))
         .route("/api/projects/:id/snippet", post(api_extract_snippet))
+        .route("/api/projects/:id/storyboard", post(api_extract_storyboard))
+        .route("/api/projects/:id/content-map", get(api_get_content_map).post(api_save_content_map))
         .route("/api/projects/:id/quick-export", post(api_quick_export))
         .route("/api/ingest", post(api_ingest))
         .route("/api/transcribe", post(api_transcribe))
@@ -477,6 +479,110 @@ async fn api_extract_snippet(
 }
 
 #[derive(Debug, Deserialize)]
+struct StoryboardBody {
+    start_sec: Option<f64>,
+    end_sec: Option<f64>,
+    max_frames: Option<usize>,
+}
+
+async fn api_extract_storyboard(
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<StoryboardBody>,
+) -> impl IntoResponse {
+    let proj = match load_project(&id) {
+        Ok(p) => p,
+        Err(e) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "ok": false, "error": e.to_string() })),
+            )
+        }
+    };
+    let out_dir = project_dir(&id).join("snippets");
+    match extract_storyboard(
+        Path::new(&proj.video_path),
+        proj.duration,
+        &out_dir,
+        body.start_sec,
+        body.end_sec,
+        body.max_frames,
+    )
+    .await
+    {
+        Ok(res) => (StatusCode::OK, Json(json!({ "ok": true, "storyboard": res }))),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": e.to_string() })),
+        ),
+    }
+}
+
+async fn api_get_content_map(AxumPath(id): AxumPath<String>) -> impl IntoResponse {
+    let proj = match load_project(&id) {
+        Ok(p) => p,
+        Err(e) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "ok": false, "error": e.to_string() })),
+            )
+        }
+    };
+    let mut speakers: Vec<String> = proj
+        .segments
+        .iter()
+        .filter_map(|s| s.speaker.clone())
+        .collect();
+    speakers.sort();
+    speakers.dedup();
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "project_id": proj.id,
+            "title": proj.title,
+            "duration": proj.duration,
+            "language": proj.language,
+            "speakers": speakers,
+            "hype_peaks": proj.hype_peaks,
+            "scene_cuts_count": proj.scene_cuts.len(),
+            "content_map": proj.content_map,
+        })),
+    )
+}
+
+#[derive(Debug, Deserialize)]
+struct SaveContentMapBody {
+    content_map: Value,
+}
+
+async fn api_save_content_map(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<SaveContentMapBody>,
+) -> impl IntoResponse {
+    let mut proj = match load_project(&id) {
+        Ok(p) => p,
+        Err(e) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "ok": false, "error": e.to_string() })),
+            )
+        }
+    };
+    proj.content_map = Some(body.content_map);
+    match save_project(&mut proj) {
+        Ok(_) => {
+            state.broadcast(json!({ "type": "project_updated", "project_id": id, "reason": "content_map" }));
+            (StatusCode::OK, Json(json!({ "ok": true })))
+        }
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": e.to_string() })),
+        ),
+    }
+}
+
+#[derive(Debug, Deserialize)]
 struct QuickExportBody {
     /// Omit or pass null to export ALL clips in the project.
     clip_id: Option<String>,
@@ -701,7 +807,9 @@ async fn api_ingest(
             segments: Vec::new(),
             silences: Vec::new(),
             energy: Vec::new(),
+            hype_peaks: Vec::new(),
             scene_cuts,
+            content_map: None,
             clips: Vec::new(),
             created_at: now.clone(),
             updated_at: now,
@@ -749,15 +857,15 @@ async fn api_ingest(
 #[derive(Debug, Deserialize)]
 struct TranscribeBody {
     project_id: String,
-    #[serde(default = "default_bg")]
+    #[serde(default = "default_auto_lang")]
     language: String,
     model: Option<String>,
     vocabulary_hint: Option<String>,
     #[serde(default = "default_wait")]
     wait_secs: u64,
 }
-fn default_bg() -> String {
-    "bg".to_string()
+fn default_auto_lang() -> String {
+    "auto".to_string()
 }
 
 async fn api_transcribe(
@@ -801,7 +909,7 @@ async fn api_transcribe(
         match run_transcription(&video_path, &dir, &language, model.as_deref(), vocab.as_deref())
             .await
         {
-            Ok((segments, silences, energy, canonical_lang)) => {
+            Ok((segments, silences, energy, hype_peaks, canonical_lang)) => {
                 let mut proj = match load_project(&pid) {
                     Ok(p) => p,
                     Err(e) => {
@@ -822,6 +930,7 @@ async fn api_transcribe(
                 proj.segments = segments;
                 proj.silences = silences;
                 proj.energy = energy;
+                proj.hype_peaks = hype_peaks;
                 proj.language = canonical_lang;
                 let _ = save_project(&mut proj);
 
@@ -833,6 +942,13 @@ async fn api_transcribe(
                     None
                 };
                 let peak_count = proj.segments.iter().filter(|s| s.peak).count();
+                let mut speakers: Vec<String> = proj
+                    .segments
+                    .iter()
+                    .filter_map(|s| s.speaker.clone())
+                    .collect();
+                speakers.sort();
+                speakers.dedup();
 
                 st.broadcast(json!({ "type": "project_updated", "project_id": pid, "reason": "transcript" }));
                 st.set_job(JobState {
@@ -847,6 +963,8 @@ async fn api_transcribe(
                         "title": proj.title,
                         "duration": proj.duration,
                         "language": proj.language,
+                        "speakers": speakers,
+                        "hype_peaks": proj.hype_peaks,
                         "total_segments": proj.segments.len(),
                         "peak_segments": peak_count,
                         "returned_range": [first_idx, last_idx],

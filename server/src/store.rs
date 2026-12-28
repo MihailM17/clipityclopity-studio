@@ -21,6 +21,15 @@ pub struct Segment {
     pub words: Vec<Word>,
     #[serde(default)]
     pub peak: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HypePeak {
+    pub time: f64,
+    pub duration: f64,
+    pub score: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -41,7 +50,11 @@ pub struct Project {
     #[serde(default)]
     pub energy: Vec<f32>,
     #[serde(default)]
+    pub hype_peaks: Vec<HypePeak>,
+    #[serde(default)]
     pub scene_cuts: Vec<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_map: Option<Value>,
     /// Clip objects match Clipmint's frontend JSON shape (including optional `o`, `edits`, `segs`, `ov`, `ai`, `sub`, `kw`, `emo`, `coach`).
     #[serde(default)]
     pub clips: Vec<Value>,
@@ -67,7 +80,10 @@ pub struct ProjectSummary {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TranscriptEdit {
     pub segment_index: usize,
-    pub text: String,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub speaker: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -227,6 +243,7 @@ pub fn realign_segment_words(seg: &Segment, new_text: &str) -> Segment {
             text: String::new(),
             words: Vec::new(),
             peak: seg.peak,
+            speaker: seg.speaker.clone(),
         };
     }
 
@@ -258,6 +275,7 @@ pub fn realign_segment_words(seg: &Segment, new_text: &str) -> Segment {
             text: new_tokens.join(" "),
             words,
             peak: seg.peak,
+            speaker: seg.speaker.clone(),
         };
     }
 
@@ -278,6 +296,7 @@ pub fn realign_segment_words(seg: &Segment, new_text: &str) -> Segment {
             text: new_tokens.join(" "),
             words,
             peak: seg.peak,
+            speaker: seg.speaker.clone(),
         };
     }
 
@@ -367,18 +386,25 @@ pub fn realign_segment_words(seg: &Segment, new_text: &str) -> Segment {
         text: new_tokens.join(" "),
         words,
         peak: seg.peak,
+        speaker: seg.speaker.clone(),
     }
 }
 
 pub fn apply_transcript_edits(project: &mut Project, edits: &[TranscriptEdit]) -> usize {
     let mut applied = 0usize;
-    let mut by_idx: HashMap<usize, &str> = HashMap::new();
+    let mut by_idx: HashMap<usize, &TranscriptEdit> = HashMap::new();
     for e in edits {
-        by_idx.insert(e.segment_index, e.text.as_str());
+        by_idx.insert(e.segment_index, e);
     }
-    for (idx, text) in by_idx {
+    for (idx, edit) in by_idx {
         if let Some(seg) = project.segments.get_mut(idx) {
-            *seg = realign_segment_words(seg, text);
+            if let Some(ref text) = edit.text {
+                *seg = realign_segment_words(seg, text);
+            }
+            if let Some(ref spk) = edit.speaker {
+                let s = spk.trim();
+                seg.speaker = if s.is_empty() { None } else { Some(s.to_string()) };
+            }
             applied += 1;
         }
     }
@@ -405,6 +431,7 @@ mod tests {
                 Word { w: "днес".into(), s: 12.0, e: 13.0 },
             ],
             peak: false,
+            speaker: None,
         };
         let updated = realign_segment_words(&seg, "Здравей, София, днес!");
         assert_eq!(updated.words.len(), 3);
@@ -426,6 +453,7 @@ mod tests {
                 Word { w: "проект".into(), s: 4.0, e: 5.0 },
             ],
             peak: true,
+            speaker: Some("Speaker 1".into()),
         };
         let updated = realign_segment_words(&seg, "Това е AI startup проект.");
         assert_eq!(updated.words.len(), 5);

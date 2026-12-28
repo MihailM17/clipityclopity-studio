@@ -1,3 +1,4 @@
+use crate::store::{HypePeak, Segment};
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -401,6 +402,301 @@ pub async fn extract_snippet(
     Ok((mp3, frames))
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct StoryboardResult {
+    pub sheet_paths: Vec<String>,
+    pub interval_sec: f64,
+    pub start_sec: f64,
+    pub end_sec: f64,
+    pub frames_count: usize,
+    pub tile_timestamps: Vec<Vec<f64>>,
+}
+
+/// Generates 1-3 tiled 4x4 visual storyboard contact sheets so AI can literally SEE the whole video
+/// (vlogs, gaming HUD/webcam placement, facial reactions, zero-dialogue scenes) in 1 MCP call.
+pub async fn extract_storyboard(
+    video: &Path,
+    duration: f64,
+    out_dir: &Path,
+    start_sec: Option<f64>,
+    end_sec: Option<f64>,
+    max_frames: Option<usize>,
+) -> Result<StoryboardResult> {
+    std::fs::create_dir_all(out_dir)?;
+    let s0 = start_sec.unwrap_or(0.0).max(0.0);
+    let e0 = end_sec.unwrap_or(duration).min(duration).max(s0 + 1.0);
+    let span = (e0 - s0).max(1.0);
+    let target_frames = max_frames.unwrap_or(32).clamp(4, 48);
+    let interval = (span / target_frames as f64).max(1.0);
+    let fps_expr = format!("1/{:.4}", interval);
+
+    let tag = format!("sb_{:.0}_{:.0}", s0, e0);
+    let pattern = out_dir.join(format!("{}_%d.jpg", tag));
+    let ffmpeg = resolve_bin("ffmpeg");
+
+    let out = Command::new(&ffmpeg)
+        .args([
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-ss",
+            &format!("{:.3}", s0),
+            "-t",
+            &format!("{:.3}", span),
+            "-i",
+        ])
+        .arg(video)
+        .args([
+            "-vf",
+            &format!("fps={},scale=320:180:force_original_aspect_ratio=decrease,pad=320:180:(ow-iw)/2:(oh-ih)/2,tile=4x4", fps_expr),
+            "-q:v",
+            "4",
+        ])
+        .arg(&pattern)
+        .output()
+        .await
+        .context("Failed to generate visual storyboard")?;
+
+    if !out.status.success() {
+        bail!(
+            "ffmpeg storyboard failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    let mut sheet_paths = Vec::new();
+    let mut tile_timestamps = Vec::new();
+    let mut total_frames = 0usize;
+
+    for idx in 1..=6usize {
+        let p = out_dir.join(format!("{}_{}.jpg", tag, idx));
+        if !p.exists() {
+            break;
+        }
+        sheet_paths.push(p.to_string_lossy().to_string());
+        let mut sheet_ts = Vec::new();
+        for k in 0..16usize {
+            let t = s0 + ((idx - 1) * 16 + k) as f64 * interval;
+            if t <= e0 + 0.5 {
+                sheet_ts.push((t * 10.0).round() / 10.0);
+                total_frames += 1;
+            }
+        }
+        tile_timestamps.push(sheet_ts);
+    }
+
+    Ok(StoryboardResult {
+        sheet_paths,
+        interval_sec: (interval * 100.0).round() / 100.0,
+        start_sec: s0,
+        end_sec: e0,
+        frames_count: total_frames,
+        tile_timestamps,
+    })
+}
+
+/// Detects standout audio/vocal hype bursts (laughter, shouting, stream reactions, music drops)
+/// relative to a rolling 15-second energy baseline.
+pub fn detect_hype_peaks(energy: &[f32]) -> Vec<HypePeak> {
+    if energy.len() < 4 {
+        return Vec::new();
+    }
+    let mut peaks = Vec::new();
+    let mut i = 0usize;
+    while i < energy.len() {
+        let a = i.saturating_sub(7);
+        let b = (i + 8).min(energy.len());
+        let avg = energy[a..b].iter().sum::<f32>() / (b - a) as f32;
+        if energy[i] >= 0.72 && energy[i] > avg * 1.28 {
+            let start = i;
+            let mut max_e = energy[i];
+            while i < energy.len() && energy[i] >= 0.62 {
+                max_e = max_e.max(energy[i]);
+                i += 1;
+            }
+            let dur = (i - start).max(1) as f64;
+            peaks.push(HypePeak {
+                time: start as f64,
+                duration: dur,
+                score: (max_e * 100.0).round() / 100.0,
+            });
+        } else {
+            i += 1;
+        }
+    }
+    peaks.sort_by(|x, y| {
+        y.score
+            .partial_cmp(&x.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    peaks.truncate(20);
+    peaks.sort_by(|x, y| {
+        x.time
+            .partial_cmp(&y.time)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    peaks
+}
+
+/// Reads 16 kHz mono 16-bit PCM WAV samples into normalized f32 vector.
+pub fn read_wav_samples_16k(wav_path: &Path) -> Result<Vec<f32>> {
+    let bytes = std::fs::read(wav_path).context("Failed to read WAV file")?;
+    if bytes.len() < 44 {
+        return Ok(Vec::new());
+    }
+    let mut offset = 12usize;
+    let mut data_slice: &[u8] = &bytes[44..];
+    while offset + 8 <= bytes.len() {
+        let id = &bytes[offset..offset + 4];
+        let size = u32::from_le_bytes([
+            bytes[offset + 4],
+            bytes[offset + 5],
+            bytes[offset + 6],
+            bytes[offset + 7],
+        ]) as usize;
+        offset += 8;
+        if id == b"data" {
+            let end = (offset + size).min(bytes.len());
+            data_slice = &bytes[offset..end];
+            break;
+        }
+        offset = offset.saturating_add(size + (size % 2));
+    }
+    let mut samples = Vec::with_capacity(data_slice.len() / 2);
+    for chunk in data_slice.chunks_exact(2) {
+        samples.push(i16::from_le_bytes([chunk[0], chunk[1]]) as f32 / 32768.0);
+    }
+    Ok(samples)
+}
+
+/// Lightweight native Rust 2-speaker turn clustering using per-segment vocal brightness (zero-crossing
+/// rate + high-frequency pre-emphasis ratio) across voiced frames. Activates automatically only when
+/// bimodal multi-speaker variance is detected (interviews / podcasts), leaving solo vlogs unlabeled.
+pub fn assign_speakers_from_samples(samples: &[f32], segments: &mut [Segment]) {
+    if segments.len() < 6 || samples.is_empty() {
+        return;
+    }
+    const SR: f64 = 16000.0;
+    let mut feats: Vec<Option<(f32, f32)>> = Vec::with_capacity(segments.len());
+
+    for seg in segments.iter() {
+        let a = ((seg.s * SR) as usize).min(samples.len());
+        let b = ((seg.e * SR) as usize).min(samples.len());
+        if b <= a + 1600 {
+            feats.push(None);
+            continue;
+        }
+        let slice = &samples[a..b];
+        let mut zcr = 0u64;
+        let mut diff_e = 0.0f64;
+        let mut raw_e = 0.0f64;
+        let mut voiced = 0u64;
+        for w in slice.chunks_exact(320) {
+            let rms = (w.iter().map(|x| (*x as f64) * (*x as f64)).sum::<f64>() / 320.0).sqrt();
+            if rms < 0.015 {
+                continue;
+            }
+            voiced += 1;
+            for k in 1..w.len() {
+                if (w[k] >= 0.0) != (w[k - 1] >= 0.0) {
+                    zcr += 1;
+                }
+                let d = (w[k] - w[k - 1]) as f64;
+                diff_e += d * d;
+                raw_e += (w[k] as f64) * (w[k] as f64);
+            }
+        }
+        if voiced < 3 || raw_e < 1e-6 {
+            feats.push(None);
+            continue;
+        }
+        let zcr_rate = (zcr as f32) / ((voiced * 319) as f32);
+        let hf_ratio = (diff_e / raw_e).sqrt() as f32;
+        feats.push(Some((zcr_rate, hf_ratio)));
+    }
+
+    let valid: Vec<(f32, f32)> = feats.iter().filter_map(|&x| x).collect();
+    if valid.len() < 6 {
+        return;
+    }
+
+    // Standardize features
+    let mean0 = valid.iter().map(|x| x.0).sum::<f32>() / valid.len() as f32;
+    let mean1 = valid.iter().map(|x| x.1).sum::<f32>() / valid.len() as f32;
+    let std0 = (valid.iter().map(|x| (x.0 - mean0).powi(2)).sum::<f32>() / valid.len() as f32)
+        .sqrt()
+        .max(1e-4);
+    let std1 = (valid.iter().map(|x| (x.1 - mean1).powi(2)).sum::<f32>() / valid.len() as f32)
+        .sqrt()
+        .max(1e-4);
+
+    // Only cluster into 2 speakers if there is real acoustic spread (interviews / male+female / distinct voices)
+    if std0 < 0.022 && std1 < 0.09 {
+        return;
+    }
+
+    // 1D projection + 2-means clustering
+    let scores: Vec<f32> = valid
+        .iter()
+        .map(|&(a, b)| ((a - mean0) / std0) * 0.55 + ((b - mean1) / std1) * 0.45)
+        .collect();
+    let mut c0 = -0.8f32;
+    let mut c1 = 0.8f32;
+    for _ in 0..10 {
+        let (mut s0, mut n0, mut s1, mut n1) = (0.0f32, 0usize, 0.0f32, 0usize);
+        for &v in &scores {
+            if (v - c0).abs() <= (v - c1).abs() {
+                s0 += v;
+                n0 += 1;
+            } else {
+                s1 += v;
+                n1 += 1;
+            }
+        }
+        if n0 > 0 {
+            c0 = s0 / n0 as f32;
+        }
+        if n1 > 0 {
+            c1 = s1 / n1 as f32;
+        }
+    }
+
+    // Require clear cluster separation and at least 15% share for minority speaker
+    if (c1 - c0).abs() < 1.15 {
+        return;
+    }
+    let count1 = scores.iter().filter(|&&v| (v - c1).abs() < (v - c0).abs()).count();
+    let ratio = count1 as f32 / scores.len() as f32;
+    if !(0.15..=0.85).contains(&ratio) {
+        return;
+    }
+
+    // Assign labels with temporal smoothing (prefer continuity on rapid back-to-back < 0.4s lines)
+    let mut last_lbl: Option<u8> = None;
+    let mut prev_end = 0.0f64;
+    let mut first_speaker_cluster: Option<u8> = None;
+    for (i, seg) in segments.iter_mut().enumerate() {
+        let cluster = if let Some((a, b)) = feats[i] {
+            let v = ((a - mean0) / std0) * 0.55 + ((b - mean1) / std1) * 0.45;
+            let raw_c: u8 = if (v - c0).abs() <= (v - c1).abs() { 0 } else { 1 };
+            let margin = ((v - c0).abs() - (v - c1).abs()).abs();
+            if margin < 0.25 && (seg.s - prev_end) < 0.4 {
+                last_lbl.unwrap_or(raw_c)
+            } else {
+                raw_c
+            }
+        } else {
+            last_lbl.unwrap_or(0)
+        };
+        let first = *first_speaker_cluster.get_or_insert(cluster);
+        let spk_num = if cluster == first { 1 } else { 2 };
+        seg.speaker = Some(format!("Speaker {}", spk_num));
+        last_lbl = Some(cluster);
+        prev_end = seg.e;
+    }
+}
+
 /// Detects hard visual scene cuts (seconds) using ffmpeg's `scdet` filter so face reframing snaps cleanly on cuts.
 pub async fn detect_scene_cuts(video: &Path, threshold: f64) -> Result<Vec<f64>> {
     let ffmpeg = resolve_bin("ffmpeg");
@@ -428,45 +724,6 @@ pub async fn detect_scene_cuts(video: &Path, threshold: f64) -> Result<Vec<f64>>
         }
     }
     Ok(cuts)
-}
-
-/// Reads a 16 kHz mono 16-bit PCM WAV file and computes:
-/// 1) 50 ms silence intervals `[[start_s, end_s], ...]` (for Clipmint jump-cut pause removal)
-/// 2) 1-second normalized RMS loudness curve `Vec<f32>` (0.0..1.0) for `[PEAK]` vocal energy cues.
-pub fn analyze_pcm_wav(wav_path: &Path) -> Result<(Vec<[f64; 2]>, Vec<f32>)> {
-    let bytes = std::fs::read(wav_path).context("Failed to read WAV file")?;
-    if bytes.len() < 44 {
-        return Ok((Vec::new(), Vec::new()));
-    }
-
-    // Locate the "data" chunk cleanly (ffmpeg can emit LIST/INFO chunks before "data")
-    let mut offset = 12usize;
-    let mut data_slice: &[u8] = &bytes[44..];
-    while offset + 8 <= bytes.len() {
-        let id = &bytes[offset..offset + 4];
-        let size = u32::from_le_bytes([
-            bytes[offset + 4],
-            bytes[offset + 5],
-            bytes[offset + 6],
-            bytes[offset + 7],
-        ]) as usize;
-        offset += 8;
-        if id == b"data" {
-            let end = (offset + size).min(bytes.len());
-            data_slice = &bytes[offset..end];
-            break;
-        }
-        offset = offset.saturating_add(size + (size % 2));
-    }
-
-    let sample_count = data_slice.len() / 2;
-    let mut samples = Vec::with_capacity(sample_count);
-    for chunk in data_slice.chunks_exact(2) {
-        let s = i16::from_le_bytes([chunk[0], chunk[1]]) as f32 / 32768.0;
-        samples.push(s);
-    }
-
-    Ok(analyze_samples_16k(&samples))
 }
 
 pub fn analyze_samples_16k(samples: &[f32]) -> (Vec<[f64; 2]>, Vec<f32>) {

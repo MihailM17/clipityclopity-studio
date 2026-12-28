@@ -1,5 +1,8 @@
-use crate::media::{analyze_pcm_wav, extract_whisper_wav, resolve_bin};
-use crate::store::{models_dir, round3, Segment, Word};
+use crate::media::{
+    analyze_samples_16k, assign_speakers_from_samples, detect_hype_peaks, extract_whisper_wav,
+    read_wav_samples_16k, resolve_bin,
+};
+use crate::store::{models_dir, round3, HypePeak, Segment, Word};
 use anyhow::{bail, Context, Result};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -68,9 +71,9 @@ pub fn resolve_model_path(model_name: Option<&str>) -> Result<PathBuf> {
 
 pub fn normalize_whisper_lang(lang: &str) -> (&'static str, String) {
     match lang.trim().to_lowercase().as_str() {
-        "" | "bg" | "bulgarian" | "български" => ("bg", "bulgarian".to_string()),
+        "" | "auto" => ("auto", "auto".to_string()),
+        "bg" | "bulgarian" | "български" => ("bg", "bulgarian".to_string()),
         "en" | "english" => ("en", "english".to_string()),
-        "auto" => ("auto", "auto".to_string()),
         "es" | "spanish" => ("es", "spanish".to_string()),
         "fr" | "french" => ("fr", "french".to_string()),
         "de" | "german" => ("de", "german".to_string()),
@@ -81,20 +84,22 @@ pub fn normalize_whisper_lang(lang: &str) -> (&'static str, String) {
     }
 }
 
-/// Runs native Homebrew `whisper-cli` (Apple Silicon Metal GPU) + Rust RMS audio analysis.
+/// Runs native Homebrew `whisper-cli` (Apple Silicon Metal GPU) + Rust RMS audio analysis + speaker turns.
 pub async fn run_transcription(
     video_path: &Path,
     project_dir: &Path,
     language: &str,
     model_name: Option<&str>,
     vocabulary_hint: Option<&str>,
-) -> Result<(Vec<Segment>, Vec<[f64; 2]>, Vec<f32>, String)> {
+) -> Result<(Vec<Segment>, Vec<[f64; 2]>, Vec<f32>, Vec<HypePeak>, String)> {
     let model_path = resolve_model_path(model_name)?;
     let wav_path = project_dir.join("audio_16k.wav");
     extract_whisper_wav(video_path, &wav_path).await?;
 
-    let (silences, energy) = analyze_pcm_wav(&wav_path)?;
-    let (lang_code, canonical_lang) = normalize_whisper_lang(language);
+    let samples = read_wav_samples_16k(&wav_path)?;
+    let (silences, energy) = analyze_samples_16k(&samples);
+    let hype_peaks = detect_hype_peaks(&energy);
+    let (lang_code, mut canonical_lang) = normalize_whisper_lang(language);
 
     let whisper = resolve_bin("whisper-cli");
     let out_prefix = project_dir.join("whisper_out");
@@ -199,14 +204,25 @@ pub async fn run_transcription(
     let raw_json: Value = serde_json::from_slice(&std::fs::read(&out_json)?)
         .context("Failed to parse whisper-cli JSON output")?;
 
+    // If language was "auto", adopt Whisper's detected language
+    if canonical_lang == "auto" {
+        if let Some(det) = raw_json["result"]["language"].as_str() {
+            let (_, mapped) = normalize_whisper_lang(det);
+            if mapped != "auto" {
+                canonical_lang = mapped;
+            }
+        }
+    }
+
     let mut segments = parse_whisper_json(&raw_json);
     clamp_vad_stretched_segments(&mut segments, &silences);
     mark_energy_peaks(&mut segments, &energy);
+    assign_speakers_from_samples(&samples, &mut segments);
 
     // Clean up heavy temporary 16k WAV (keep whisper_out.json for debugging)
     let _ = std::fs::remove_file(&wav_path);
 
-    Ok((segments, silences, energy, canonical_lang))
+    Ok((segments, silences, energy, hype_peaks, canonical_lang))
 }
 
 fn is_special_token(text: &str) -> bool {
@@ -433,6 +449,7 @@ pub fn parse_whisper_json(raw: &Value) -> Vec<Segment> {
                 text: cleaned_text.clone(),
                 words,
                 peak: false,
+                speaker: None,
             };
             words = crate::store::realign_segment_words(&dummy, &cleaned_text).words;
         }
@@ -460,6 +477,7 @@ pub fn parse_whisper_json(raw: &Value) -> Vec<Segment> {
             text,
             words,
             peak: false,
+            speaker: None,
         });
     }
 
@@ -575,10 +593,15 @@ pub fn format_ai_transcript(
         } else {
             String::new()
         };
+        let spk_tag = seg
+            .speaker
+            .as_deref()
+            .map(|s| format!(" [{}]", s))
+            .unwrap_or_default();
         let peak_tag = if seg.peak { " [PEAK]" } else { "" };
         let line = format!(
-            "#{} [{:.1}-{:.1}]{}{} {}",
-            idx, seg.s, seg.e, pause_tag, peak_tag, seg.text
+            "#{} [{:.1}-{:.1}]{}{}{} {}",
+            idx, seg.s, seg.e, spk_tag, pause_tag, peak_tag, seg.text
         );
 
         if total_chars + line.len() + 1 > max_chars && !lines.is_empty() {

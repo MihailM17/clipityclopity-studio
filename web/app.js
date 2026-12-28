@@ -1795,11 +1795,18 @@ function loadLogos() {
     const m = JSON.parse(localStorage.getItem('clipmint-logos') || '{}');
     for (const [id, url] of Object.entries(m)) { const im = new Image(); im.src = url; S.logos[id] = im; }
   } catch {}
+  if (!S.logos.clipityclopity) {
+    const im = new Image(); im.src = 'icons/clipityclopity-watermark.png'; S.logos.clipityclopity = im;
+  }
 }
 loadLogos();
 function saveLogos() {
-  try { localStorage.setItem('clipmint-logos', JSON.stringify(Object.fromEntries(Object.entries(S.logos).map(([k, im]) => [k, im.src])))); } catch { toast('Logo too large to remember — it will work for this session', 'err'); }
+  try { localStorage.setItem('clipmint-logos', JSON.stringify(Object.fromEntries(Object.entries(S.logos).filter(([k]) => k !== 'clipityclopity').map(([k, im]) => [k, im.src])))); } catch { toast('Logo too large to remember — it will work for this session', 'err'); }
 }
+if ($('eLogoPreset')) $('eLogoPreset').onclick = () => {
+  if (!S.current) return;
+  S.current.o.logoId = 'clipityclopity'; syncExtra(); refresh(); toast('ClipityClopity watermark on');
+};
 $('eLogoBtn').onclick = () => $('eLogoFile').click();
 $('eLogoFile').onchange = (e) => {
   const f = e.target.files[0]; if (!f) return;
@@ -1862,7 +1869,7 @@ function syncExtra() {
   if ($('eSafeZone')) $('eSafeZone').checked = !!S.safeZone;
   $('eMusicName').textContent = S.musicBuf ? (S.musicName || 'Music loaded') : 'No track loaded';
   $('eLogoPos').value = o.logoPos; $('eLogoSize').value = o.logoSize; $('eLogoOp').value = o.logoOp;
-  $('eLogoName').textContent = o.logoId && S.logos[o.logoId] ? 'Logo on' : 'No logo';
+  $('eLogoName').textContent = o.logoId === 'clipityclopity' ? 'ClipityClopity' : (o.logoId && S.logos[o.logoId] ? 'Logo on' : 'No logo');
   $('eCtaOn').checked = o.ctaOn; $('eCta').value = o.cta;
   renderBrands(); renderCoach();
 }
@@ -1972,6 +1979,7 @@ function openTranscript() {
   const box = $('tBody'); box.innerHTML = '';
   for (const sg of S.segments) {
     const p = el('p', 'tseg'); const ts = el('small', '', fmt(sg.s)); p.append(ts);
+    if (sg.speaker) p.append(el('span', 'spk-pill', sg.speaker));
     for (const w of S.words.filter((x) => x.si === S.segments.indexOf(sg))) { const sp = el('span', 'tw', w.w + ' '); sp.dataset.id = w.id; p.append(sp); }
     box.append(p);
   }

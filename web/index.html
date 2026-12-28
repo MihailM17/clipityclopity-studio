@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ClipStudio BG</title>
-<meta name="claude:search" content="Clipmint BG Studio is a Bulgarian-first AI video clipping studio powered by native Rust, whisper.cpp Metal GPU, and Antigravity MCP.">
+<title>ClipityClopity Studio</title>
+<meta name="claude:search" content="ClipityClopity Studio — personal AI video clipping studio powered by native Rust, Apple Silicon Metal whisper.cpp, Silero VAD, and Antigravity MCP.">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/favicon-32.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -38,7 +38,8 @@
 @font-face{font-family:"Manrope";font-weight:800;font-display:block;src:url(fonts/manrope-latin-800-normal.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
 @font-face{font-family:"Caveat";font-weight:700;font-display:block;src:url(fonts/caveat-cyrillic-700-normal.woff2) format("woff2");unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
 @font-face{font-family:"Caveat";font-weight:700;font-display:block;src:url(fonts/caveat-latin-700-normal.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
-:root{color-scheme:light dark;--bg:light-dark(#f8f6f2,#0d0c0c);--card:light-dark(#ffffff,#161414);--ink:light-dark(#141110,#f3efea);--soft:light-dark(#6e6762,#9a918a);--line:light-dark(#e6e1d9,#282423);--mint:#ff5a2c;--mintS:light-dark(#d94118,#ff7d57);--stage:#110f0f;--r:14px;--ease:cubic-bezier(.2,.8,.2,1)}
+/* ClipityClopity Minimal Google Material 3 Tonal Palette (seeded from #5f0c15 crimson & #fbf1e0 cream) */
+:root{color-scheme:light dark;--bg:light-dark(#fdf8f5,#171111);--card:light-dark(#ffffff,#221919);--surface-hi:light-dark(#f3e7e2,#2e2222);--ink:light-dark(#231919,#fbf1e0);--soft:light-dark(#6c5a5a,#c9b5b1);--line:light-dark(#e6d5d0,#3d2e2e);--mint:light-dark(#8e1b24,#c92a35);--mintS:light-dark(#5f0c15,#ffb3b4);--m3-cont:light-dark(#ffd9d9,#5f0c15);--m3-on-cont:light-dark(#410008,#fbf1e0);--stage:#130c0d;--r:18px;--ease:cubic-bezier(.2,0,0,1)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html{-webkit-font-smoothing:antialiased}
@@ -49,11 +50,10 @@ button,input,select,textarea{font:inherit;color:inherit}
 button{cursor:pointer;border:1px solid var(--line);border-radius:999px;min-height:44px;padding:0 18px;font-weight:500;background:var(--card);color:var(--ink);transition:background .25s var(--ease),border-color .25s,transform .35s var(--ease),box-shadow .3s}
 button:hover{border-color:color-mix(in srgb,var(--ink) 30%,transparent)}
 button:active{transform:scale(.97)}
-button.go{position:relative;overflow:hidden;background:var(--ink);color:var(--bg);border-color:var(--ink);font-weight:600;isolation:isolate}
-button.go::before{content:"";position:absolute;inset:0;z-index:-1;background:var(--mint);transform:translateY(101%);transition:transform .45s var(--ease)}
-button.go:hover:not(:disabled){color:#ffffff}button.go:hover:not(:disabled)::before{transform:none}
-button.go::after{content:"";position:absolute;top:0;bottom:0;width:40%;left:-60%;background:linear-gradient(100deg,transparent,rgba(255,255,255,.45),transparent);transform:skewX(-20deg);transition:left .7s var(--ease)}
-button.go:hover::after{left:130%}
+button.go{position:relative;overflow:hidden;background:var(--mint);color:#fbf1e0;border-color:transparent;font-weight:600;isolation:isolate;box-shadow:0 1px 2px #0002}
+button.go::before{content:"";position:absolute;inset:0;z-index:-1;background:#5f0c15;transform:translateY(101%);transition:transform .35s var(--ease)}
+button.go:hover:not(:disabled){color:#fbf1e0;box-shadow:0 4px 12px color-mix(in srgb,var(--mint) 32%,transparent)}button.go:hover:not(:disabled)::before{transform:none}
+button.go::after{display:none}
 button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--mint);outline-offset:3px}
 button:disabled{opacity:.4;cursor:default}
 input,select,textarea{font-size:16px;background:var(--card);border:1px solid var(--line);border-radius:10px;min-height:44px;padding:8px 12px;width:100%;transition:border-color .2s,box-shadow .2s}
@@ -92,29 +92,35 @@ label{font-size:13px;font-weight:500;color:var(--soft);display:grid;gap:6px}
 <style>
 header{position:sticky;top:0;z-index:40;backdrop-filter:blur(14px);background:color-mix(in srgb,var(--bg) 80%,transparent);border-bottom:1px solid var(--line)}
 header .wrap{display:flex;align-items:center;gap:14px;height:60px}
-.logo{display:flex;align-items:center;gap:10px;font:600 18.5px "Inter Tight",sans-serif;letter-spacing:-.035em;user-select:none}
-.logo .mark{width:28px;height:28px;border-radius:8px;background:var(--ink);color:var(--bg);display:grid;place-items:center;transition:transform .45s var(--ease),background .3s;flex:none}
-.logo:hover .mark{transform:rotate(-6deg) scale(1.06);background:var(--mint);color:#fff}
-.logo .bgtag{font:600 10px Inter,sans-serif;letter-spacing:.06em;padding:2px 6px;border-radius:999px;background:color-mix(in srgb,var(--mint) 16%,transparent);color:var(--mintS);margin-left:-2px}
-.swatches{display:flex;align-items:center;gap:5px;padding:4px 7px;border-radius:999px;border:1px solid var(--line);background:var(--card)}
-.swatches button{width:14px;height:14px;min-height:14px;padding:0;border-radius:50%;border:2px solid transparent;background:var(--sw);transition:transform .2s var(--ease),border-color .2s}
-.swatches button:hover{transform:scale(1.22)}
-.swatches button.on{border-color:var(--ink);transform:scale(1.15)}
+.logo{display:flex;align-items:center;gap:11px;font:600 18.5px "Inter Tight",sans-serif;letter-spacing:-.03em;user-select:none}
+.logo img.mascot{width:32px;height:32px;border-radius:10px;object-fit:cover;box-shadow:0 1px 4px #0003,0 0 0 1px color-mix(in srgb,var(--mint) 35%,transparent);transition:transform .35s var(--ease);flex:none}
+.logo:hover img.mascot{transform:scale(1.07) rotate(-4deg)}
+.logo .bgtag{font:600 10.5px Inter,sans-serif;letter-spacing:.04em;padding:3px 8px;border-radius:999px;background:var(--m3-cont);color:var(--m3-on-cont);margin-left:-2px}
+.m3-theme-btn{min-height:36px;height:36px;padding:0 12px;border-radius:999px;font-size:13px;background:var(--surface-hi);border-color:transparent;color:var(--ink);display:flex;align-items:center;gap:6px}
+.m3-theme-btn:hover{background:var(--m3-cont);color:var(--m3-on-cont);border-color:transparent}
+.cmap-card{margin-bottom:20px;padding:18px 20px;border-radius:20px;background:var(--card);border:1px solid var(--line);display:grid;gap:10px}
+.cmap-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.cmap-chips{display:flex;flex-wrap:wrap;gap:6px}
+.cmap-chip{font-size:12px;padding:4px 10px;border-radius:999px;background:var(--m3-cont);color:var(--m3-on-cont);font-weight:500}
+.cmap-chaps{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:8px}
+.cmap-ch{padding:10px 12px;border-radius:14px;background:var(--surface-hi);font-size:13px;line-height:1.4}
+.cmap-ch b{display:block;font-weight:600;margin-bottom:2px}
+.cmap-ch small{color:var(--soft);font-variant-numeric:tabular-nums}
 header nav{margin-left:auto;display:flex;gap:10px;align-items:center}
 header nav.mainnav{margin-left:28px;gap:2px;position:relative;overflow-x:auto;scrollbar-width:none;flex:0 1 auto}
 .mainnav::-webkit-scrollbar{display:none}
 .mainnav button{border:0;background:none;min-height:36px;padding:0 12px;font-size:14px;color:var(--soft);border-radius:999px;white-space:nowrap;position:relative;z-index:1;transition:color .3s}
 .mainnav button:hover:not(:disabled){color:var(--ink)}
-.mainnav button.on{color:var(--ink);font-weight:600}
+.mainnav button.on{color:var(--m3-on-cont);font-weight:600}
 .mainnav button:disabled{opacity:.35;cursor:not-allowed}
-.mainnav .nind{position:absolute;top:50%;height:36px;transform:translateY(-50%);border-radius:999px;background:color-mix(in srgb,var(--ink) 7%,transparent);transition:left .45s var(--ease),width .45s var(--ease);pointer-events:none}
+.mainnav .nind{position:absolute;top:50%;height:36px;transform:translateY(-50%);border-radius:999px;background:var(--m3-cont);transition:left .4s var(--ease),width .4s var(--ease);pointer-events:none}
 @media(max-width:1100px){header .wrap{height:auto;padding-block:8px;flex-wrap:wrap}header nav.mainnav{order:3;margin-left:0;width:100%}}
 .status{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--soft);border:0;background:none;min-height:36px;padding:0 6px}
 .status::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--mint);box-shadow:0 0 0 0 var(--mint);animation:ping 2.4s infinite}
 @keyframes ping{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--mint) 60%,transparent)}70%,100%{box-shadow:0 0 0 7px transparent}}
 </style>
 <header><div class="wrap">
-  <div class="logo"><span class="mark"><svg width="17" height="17" viewBox="0 0 24 24" fill="none"><rect x="3" y="4" width="18" height="16" rx="3.5" stroke="currentColor" stroke-width="2.1"/><path d="M9.5 8.8L15.8 12L9.5 15.2V8.8Z" fill="var(--mint)"/><path d="M7 2.5L10.5 6M13.5 2.5L17 6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>clipstudio<span class="bgtag">BG</span></div>
+  <div class="logo"><img class="mascot" src="icons/clipityclopity-logo.png" alt="ClipityClopity">ClipityClopity<span class="bgtag">Studio</span></div>
   <nav class="mainnav" id="mainNav" aria-label="Sections">
     <button data-go="create" class="on">Create</button>
     <button data-go="clips">Clips</button>
@@ -126,7 +132,7 @@ header nav.mainnav{margin-left:28px;gap:2px;position:relative;overflow-x:auto;sc
     <button data-go="keys">Shortcuts</button>
     <span class="nind"></span>
   </nav>
-  <nav><div class="swatches" id="themeSwatches" title="Accent color" aria-label="Studio accent color"><button type="button" data-accent="#ff5a2c" data-accent-s="#ff7d57" style="--sw:#ff5a2c" class="on" aria-label="Ember Coral"></button><button type="button" data-accent="#2f7dff" data-accent-s="#68a1ff" style="--sw:#2f7dff" aria-label="Cobalt Blue"></button><button type="button" data-accent="#f2a900" data-accent-s="#ffc63b" style="--sw:#f2a900" aria-label="Warm Gold"></button><button type="button" data-accent="#e5386d" data-accent-s="#ff6b96" style="--sw:#e5386d" aria-label="Crimson Rose"></button><button type="button" data-accent="#12b76a" data-accent-s="#45d08f" style="--sw:#12b76a" aria-label="Mint Green"></button></div><button class="status" id="aiBadge" type="button">Checking AI…</button><button id="newBtn" hidden>New video</button></nav>
+  <nav><button type="button" class="m3-theme-btn" id="m3ThemeBtn" title="Switch light / dark theme">◐ Theme</button><button class="status" id="aiBadge" type="button">Checking AI…</button><button id="newBtn" hidden>New video</button></nav>
 </div></header>
 
 <style>
@@ -185,7 +191,7 @@ header nav.mainnav{margin-left:28px;gap:2px;position:relative;overflow-x:auto;sc
       <label>Clips<select id="count"><option value="auto">Auto</option><option>3</option><option>5</option><option>8</option><option>12</option></select></label>
       <label>Format<select id="aspect"><option value="9:16">9:16 Vertical</option><option value="1:1">1:1 Square</option><option value="16:9">16:9 Wide</option></select></label>
       <label>Caption style<select id="tpl"></select></label>
-      <label>Language<select id="lang"><option value="bulgarian" selected>Bulgarian (Български)</option><option value="auto">Auto-detect</option><option value="english">English</option><option value="spanish">Spanish</option><option value="french">French</option><option value="german">German</option><option value="portuguese">Portuguese</option><option value="italian">Italian</option><option value="japanese">Japanese</option><option value="korean">Korean</option><option value="chinese">Chinese</option><option value="hindi">Hindi</option></select></label>
+      <label>Language<select id="lang"><option value="auto" selected>Auto-detect (BG / EN / all)</option><option value="bulgarian">Bulgarian (Български)</option><option value="english">English</option><option value="spanish">Spanish</option><option value="french">French</option><option value="german">German</option><option value="portuguese">Portuguese</option><option value="italian">Italian</option><option value="japanese">Japanese</option><option value="korean">Korean</option><option value="chinese">Chinese</option><option value="hindi">Hindi</option></select></label>
       <label>Transcription<select id="asrQ"><option value="fast">Fast</option><option value="accurate" selected>Accurate</option><option value="best">Best (slow)</option></select></label>
       <label>Genre<select id="genre"><option value="auto">Auto</option><option>Podcast</option><option>Interview</option><option>Talking head</option><option>Educational</option><option>Sales / webinar</option><option>Vlog</option><option>Comedy</option><option>Gaming</option></select></label>
       <label class="wide">Find specific moments (optional)<input id="prompt" placeholder="e.g. every time he talks about pricing"></label>
@@ -225,7 +231,7 @@ header nav.mainnav{margin-left:28px;gap:2px;position:relative;overflow-x:auto;sc
 #empty li::before{content:"";flex:none;width:18px;height:18px;margin-top:2px;border-radius:50%;background:var(--mint) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='8'%3E%3Cpath d='M1 4l3 3 5-6' stroke='%2303140b' stroke-width='1.6' fill='none'/%3E%3C/svg%3E") center no-repeat}
 .eart{aspect-ratio:4/3;border-radius:22px;background:var(--stage);position:relative;overflow:hidden;box-shadow:0 30px 60px -30px #0005;display:grid;place-items:center}
 #emArt{width:100%;display:grid;place-items:center;position:relative}.eart svg{width:78%;height:auto}
-.eart .glow{position:absolute;inset:0;background:radial-gradient(400px circle at 30% 20%,#12b76a2e,transparent 60%)}
+.eart .glow{position:absolute;inset:0;background:radial-gradient(400px circle at 30% 20%,color-mix(in srgb,var(--mint) 22%,transparent),transparent 60%)}
 @media(max-width:900px){#empty .wrap{grid-template-columns:1fr}}
 </style>
 <section id="empty" hidden><div class="wrap">
@@ -289,8 +295,9 @@ header nav.mainnav{margin-left:28px;gap:2px;position:relative;overflow-x:auto;sc
   </div>
   <div class="frp" id="frPanel" hidden>
     <p class="note">Fix a word everywhere — names, brands, jargon. Applies to every clip's captions.</p>
-    <div class="frrow"><input id="frFind" placeholder="Find (e.g. clip mint)"><input id="frRep" placeholder="Replace with (e.g. Clipmint)"><button class="go" id="frGo">Replace all</button></div>
+    <div class="frrow"><input id="frFind" placeholder="Find (e.g. clip mint)"><input id="frRep" placeholder="Replace with (e.g. ClipityClopity)"><button class="go" id="frGo">Replace all</button></div>
   </div>
+  <div id="contentMapCard" class="cmap-card" hidden></div>
   <div class="grid" id="grid"></div>
 </div></section>
 
@@ -494,7 +501,7 @@ header nav.mainnav{margin-left:28px;gap:2px;position:relative;overflow-x:auto;sc
           <label>Saved brands<select id="eBrand"><option value="">Choose a saved brand…</option></select></label>
           <div class="frow"><input id="eBrandName" placeholder="Name this look, e.g. Client A"><button id="eBrandSave">Save brand</button></div>
           <p class="sec">Logo watermark</p>
-          <div class="frow"><button id="eLogoBtn">Upload logo</button><button id="eLogoOff">Remove</button><small id="eLogoName" class="note"></small></div>
+          <div class="frow"><button id="eLogoPreset" type="button">ClipityClopity</button><button id="eLogoBtn" type="button">Upload</button><button id="eLogoOff" type="button">Remove</button><small id="eLogoName" class="note"></small></div>
           <input type="file" id="eLogoFile" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden>
           <label>Logo position<select id="eLogoPos"><option value="tl">Top left</option><option value="tr">Top right</option><option value="bl">Bottom left</option><option value="br">Bottom right</option></select></label>
           <div class="g2"><label>Logo size<input type="range" id="eLogoSize" min="6" max="30" value="14"></label><label>Opacity<input type="range" id="eLogoOp" min="20" max="100" value="90"></label></div>
@@ -639,6 +646,7 @@ button.arrow:hover:not(:disabled) svg{transform:translateX(4px)}
 .dsearch{padding:0 20px 10px;display:grid;gap:4px}.dsearch small{color:var(--soft);font-size:12.5px}
 .dbody{overflow:auto;padding:4px 20px 20px;font-size:15px;line-height:1.75}
 .tseg{margin:0 0 10px}.tseg small{color:var(--soft);font-variant-numeric:tabular-nums;margin-right:8px;font-size:12px}
+.spk-pill{display:inline-flex;align-items:center;padding:1px 8px;margin-right:7px;border-radius:999px;font-size:11px;font-weight:600;background:var(--m3-primary-container);color:var(--m3-on-primary-container);vertical-align:1px}
 .tw.inclip{text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--mint) 60%,transparent);text-underline-offset:4px;text-decoration-thickness:2px}
 .tw.hit{background:color-mix(in srgb,#ffd600 45%,transparent);border-radius:3px}
 .dbody ::selection{background:color-mix(in srgb,var(--mint) 35%,transparent)}
@@ -669,7 +677,7 @@ kbd{font:600 12px Inter,sans-serif;min-width:26px;height:26px;padding:0 7px;disp
 .segtools{display:flex;align-items:center;gap:6px;transition:opacity .3s}.segtools.off{opacity:.35;pointer-events:none}
 .spd2{display:flex;background:#ffffff0a;border-radius:999px;padding:2px}
 .spd2 button{min-height:26px;padding:0 8px;font-size:12px;border:0;background:none}
-.spd2 button.on{background:#12b76a;color:#03140b}
+.spd2 button.on{background:var(--mint);color:#fbf1e0}
 .tl{overflow-x:auto;overflow-y:auto;max-height:230px;position:relative;scrollbar-width:thin}
 .tlin{position:relative;padding:0 0 8px;min-width:100%}
 .tlruler{position:relative;height:22px;cursor:col-resize;border-bottom:1px solid #ffffff10}
@@ -679,7 +687,7 @@ kbd{font:600 12px Inter,sans-serif;min-width:26px;height:26px;padding:0 7px;disp
 .tltrack.vid{height:58px}.tltrack.cap{height:20px}.tltrack.fx{height:10px}
 .tseg2{position:absolute;top:0;height:58px;border-radius:9px;overflow:hidden;background:#2a312d;border:2px solid transparent;cursor:pointer;transition:border-color .2s}
 .tseg2 img{position:absolute;top:0;height:54px;pointer-events:none;opacity:.9}
-.tseg2.on{border-color:#12b76a;box-shadow:0 0 0 3px #12b76a33}
+.tseg2.on{border-color:var(--mint);box-shadow:0 0 0 3px color-mix(in srgb,var(--mint) 25%,transparent)}
 .tseg2 em{position:absolute;bottom:4px;font-style:normal;font-size:11px;font-weight:700;padding:1px 6px;border-radius:6px;background:#0e100fcc;color:#fff}
 .tseg2 em.spd{left:14px;color:#7dffb2}.tseg2 em.vol{right:14px}
 .tseg2 .h,.tov .h{position:absolute;top:0;bottom:0;width:10px;cursor:ew-resize;background:#ffffff26;opacity:0;transition:opacity .2s}
@@ -689,7 +697,7 @@ kbd{font:600 12px Inter,sans-serif;min-width:26px;height:26px;padding:0 7px;disp
 .tov{position:absolute;height:20px;border-radius:6px;background:#3b5bff40;border:1px solid #6f8bff80;color:#dfe5ff;font-size:11px;line-height:18px;padding:0 12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:grab}
 .tov.t-broll{background:#ff6a3d40;border-color:#ff8a6680;color:#ffe2d8}
 .tov.t-sticker{background:#ffd60030;border-color:#ffd60080}
-.tov.on{outline:2px solid #12b76a;outline-offset:1px}
+.tov.on{outline:2px solid var(--mint);outline-offset:1px}
 .fxdot{position:absolute;top:1px;width:8px;height:8px;border-radius:50%;background:#ff4fa3;transform:translateX(-50%)}
 .fxdot.zoomcut{background:#7dffb2}.fxdot.emoji{background:#ffd600}
 .tlph{position:absolute;top:0;bottom:0;width:2px;background:#fff;pointer-events:none;box-shadow:0 0 8px #fff8}

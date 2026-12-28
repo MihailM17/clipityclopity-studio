@@ -90,14 +90,14 @@ pub fn tools_list_json() -> Value {
             },
             {
                 "name": "transcribe_video",
-                "description": "Transcribe a project's video locally on Apple Silicon Metal GPU using whisper-cpp (ggml-large-v3-turbo) with real DTW word-level timestamps, Bulgarian Cyrillic BPE word merging, silence detection, and vocal loudness [PEAK] cues. Waits up to 25s; for long podcasts returns a job_id to poll via job_status.",
+                "description": "Transcribe a project's video locally on Apple Silicon Metal GPU using whisper-cpp + Silero VAD with real DTW word-level timestamps, Cyrillic BPE merging, automatic speaker-turn labels, silence detection, and audio hype_peaks. Defaults to auto language detection (Bulgarian, English, etc.).",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
                         "project_id": { "type": "string" },
-                        "language": { "type": "string", "default": "bg", "description": "Language code: 'bg' (Bulgarian), 'en', 'auto', etc." },
-                        "model": { "type": "string", "description": "Optional GGML model filename in ~/.clipmint-bg/models/ (defaults to ggml-large-v3-turbo-q8_0.bin)" },
-                        "vocabulary_hint": { "type": "string", "description": "Optional Bulgarian speaker names, podcast name, brands, or BG-lish tech terms to bias Whisper accuracy" }
+                        "language": { "type": "string", "default": "auto", "description": "'auto' (recommended), 'bg', 'en', etc." },
+                        "model": { "type": "string", "description": "Optional model: 'turbo' (default) or 'studio' (large-v3)" },
+                        "vocabulary_hint": { "type": "string", "description": "Optional speaker names, brands, or terms to improve accuracy" }
                     },
                     "required": ["project_id"]
                 }
@@ -143,8 +143,48 @@ pub fn tools_list_json() -> Value {
                 }
             },
             {
+                "name": "extract_storyboard",
+                "description": "Generate 4x4 visual contact-sheet storyboard JPGs across the whole video or a time range so you can literally SEE scenes, gaming HUDs/webcams, reactions, and zero-dialogue moments via read_file.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": { "type": "string" },
+                        "start_sec": { "type": "number" },
+                        "end_sec": { "type": "number" },
+                        "max_frames": { "type": "integer", "default": 32 }
+                    },
+                    "required": ["project_id"]
+                }
+            },
+            {
+                "name": "save_content_map",
+                "description": "Save your structured editorial understanding of the whole video (summary, genre, audience appeal, chapters, story arcs) into the project so follow-up clip requests have deep context with low token cost.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": { "type": "string" },
+                        "content_map": {
+                            "type": "object",
+                            "description": "{ summary, genre, audience_appeal, chapters: [{ start, end, title, topic, energy, notes }] }"
+                        }
+                    },
+                    "required": ["project_id", "content_map"]
+                }
+            },
+            {
+                "name": "get_content_map",
+                "description": "Read a project's saved Content Map, detected speakers, audio hype_peaks, and scene cut count.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": { "type": "string" }
+                    },
+                    "required": ["project_id"]
+                }
+            },
+            {
                 "name": "update_transcript",
-                "description": "Apply Bulgarian / BG-lish proofreading corrections to transcript segments by segment_index while preserving exact word-level timestamps.",
+                "description": "Apply proofreading text fixes and/or speaker labels to transcript segments by segment_index while preserving exact word-level timestamps.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -155,9 +195,10 @@ pub fn tools_list_json() -> Value {
                                 "type": "object",
                                 "properties": {
                                     "segment_index": { "type": "integer" },
-                                    "text": { "type": "string" }
+                                    "text": { "type": "string" },
+                                    "speaker": { "type": "string" }
                                 },
-                                "required": ["segment_index", "text"]
+                                "required": ["segment_index"]
                             }
                         }
                     },
@@ -254,17 +295,22 @@ pub fn tools_list_json() -> Value {
             },
             {
                 "name": "export_clip",
-                "description": "Fast direct hardware export (no browser needed!): renders a single clip to 1080p H.264 BT.709 MP4 + UTF-8 Cyrillic SRT directly in ~/Downloads/Clipmint/ with animated Cyrillic word-highlight captions, top hook banner, and Studio Sound (-14 LUFS + denoise).",
+                "description": "Fast direct hardware export (no browser needed!): renders a single clip to 1080p H.264 BT.709 MP4 + UTF-8 SRT directly in ~/Downloads/Clipmint/ with multi-cut segs, natural dead-air tightening, gaming/split/fill/fit layouts, 6 Cyrillic caption styles, voice/cinema audio modes, and optional ClipityClopity watermark.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
                         "project_id": { "type": "string" },
                         "clip_id": { "type": "string", "description": "Clip id such as 'c0', 'c1', etc." },
                         "aspect": { "type": "string", "enum": ["9:16", "1:1", "16:9"], "default": "9:16" },
-                        "studio_sound": { "type": "boolean", "default": true, "description": "Apply FFT noise reduction + compression + -14 LUFS loudness normalization" },
+                        "layout": { "type": "string", "enum": ["auto", "fill", "gaming", "split", "fit"], "default": "auto" },
+                        "caption_style": { "type": "string", "enum": ["hustle", "bounce", "highlight", "clean", "cinema", "karaoke"] },
+                        "audio_mode": { "type": "string", "enum": ["voice", "cinema", "raw"], "default": "voice" },
+                        "tighten_pauses": { "type": "boolean", "default": true },
                         "burn_captions": { "type": "boolean", "default": true },
                         "burn_hook": { "type": "boolean", "default": true },
-                        "write_srt": { "type": "boolean", "default": true }
+                        "write_srt": { "type": "boolean", "default": true },
+                        "watermark": { "type": "boolean", "default": false },
+                        "cam_box": { "type": "object", "description": "Optional gaming webcam crop {x, y, w, h, split?}" }
                     },
                     "required": ["project_id", "clip_id"]
                 }
@@ -277,10 +323,14 @@ pub fn tools_list_json() -> Value {
                     "properties": {
                         "project_id": { "type": "string" },
                         "aspect": { "type": "string", "enum": ["9:16", "1:1", "16:9"], "default": "9:16" },
-                        "studio_sound": { "type": "boolean", "default": true },
+                        "layout": { "type": "string", "enum": ["auto", "fill", "gaming", "split", "fit"], "default": "auto" },
+                        "caption_style": { "type": "string", "enum": ["hustle", "bounce", "highlight", "clean", "cinema", "karaoke"] },
+                        "audio_mode": { "type": "string", "enum": ["voice", "cinema", "raw"], "default": "voice" },
+                        "tighten_pauses": { "type": "boolean", "default": true },
                         "burn_captions": { "type": "boolean", "default": true },
                         "burn_hook": { "type": "boolean", "default": true },
-                        "write_srt": { "type": "boolean", "default": true }
+                        "write_srt": { "type": "boolean", "default": true },
+                        "watermark": { "type": "boolean", "default": false }
                     },
                     "required": ["project_id"]
                 }
@@ -324,7 +374,7 @@ async fn dispatch_tool(
                 .post(format!("{}/api/transcribe", base))
                 .json(&json!({
                     "project_id": args["project_id"],
-                    "language": args["language"].as_str().unwrap_or("bg"),
+                    "language": args["language"].as_str().unwrap_or("auto"),
                     "model": args["model"],
                     "vocabulary_hint": args["vocabulary_hint"],
                     "wait_secs": 25
@@ -378,6 +428,42 @@ async fn dispatch_tool(
                     "end_sec": args["end_sec"],
                     "include_frames": args["include_frames"].as_bool().unwrap_or(true)
                 }))
+                .send()
+                .await?
+                .json()
+                .await?;
+            Ok(res)
+        }
+        "extract_storyboard" => {
+            let pid = args["project_id"].as_str().unwrap_or("");
+            let res: Value = client
+                .post(format!("{}/api/projects/{}/storyboard", base, pid))
+                .json(&json!({
+                    "start_sec": args["start_sec"],
+                    "end_sec": args["end_sec"],
+                    "max_frames": args["max_frames"]
+                }))
+                .send()
+                .await?
+                .json()
+                .await?;
+            Ok(res)
+        }
+        "save_content_map" => {
+            let pid = args["project_id"].as_str().unwrap_or("");
+            let res: Value = client
+                .post(format!("{}/api/projects/{}/content-map", base, pid))
+                .json(&json!({ "content_map": args["content_map"] }))
+                .send()
+                .await?
+                .json()
+                .await?;
+            Ok(res)
+        }
+        "get_content_map" => {
+            let pid = args["project_id"].as_str().unwrap_or("");
+            let res: Value = client
+                .get(format!("{}/api/projects/{}/content-map", base, pid))
                 .send()
                 .await?
                 .json()
@@ -438,10 +524,15 @@ async fn dispatch_tool(
                 .json(&json!({
                     "clip_id": args["clip_id"],
                     "aspect": args["aspect"].as_str().unwrap_or("9:16"),
-                    "studio_sound": args["studio_sound"].as_bool().unwrap_or(true),
+                    "layout": args["layout"].as_str().unwrap_or("auto"),
+                    "caption_style": args["caption_style"],
+                    "audio_mode": args["audio_mode"],
+                    "tighten_pauses": args["tighten_pauses"].as_bool().unwrap_or(true),
                     "burn_captions": args["burn_captions"].as_bool().unwrap_or(true),
                     "burn_hook": args["burn_hook"].as_bool().unwrap_or(true),
                     "write_srt": args["write_srt"].as_bool().unwrap_or(true),
+                    "watermark": args["watermark"].as_bool().unwrap_or(false),
+                    "cam_box": args["cam_box"],
                 }))
                 .send()
                 .await?
@@ -457,10 +548,14 @@ async fn dispatch_tool(
                 .json(&json!({
                     "clip_id": Value::Null,
                     "aspect": args["aspect"].as_str().unwrap_or("9:16"),
-                    "studio_sound": args["studio_sound"].as_bool().unwrap_or(true),
+                    "layout": args["layout"].as_str().unwrap_or("auto"),
+                    "caption_style": args["caption_style"],
+                    "audio_mode": args["audio_mode"],
+                    "tighten_pauses": args["tighten_pauses"].as_bool().unwrap_or(true),
                     "burn_captions": args["burn_captions"].as_bool().unwrap_or(true),
                     "burn_hook": args["burn_hook"].as_bool().unwrap_or(true),
                     "write_srt": args["write_srt"].as_bool().unwrap_or(true),
+                    "watermark": args["watermark"].as_bool().unwrap_or(false),
                 }))
                 .send()
                 .await?
@@ -610,6 +705,9 @@ mod tests {
             "job_status",
             "get_transcript",
             "extract_snippet",
+            "extract_storyboard",
+            "save_content_map",
+            "get_content_map",
             "update_transcript",
             "set_clips",
             "update_clip",

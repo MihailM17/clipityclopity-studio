@@ -317,7 +317,8 @@ async fn handle_export_socket(mut socket: WebSocket) {
 }
 
 pub const STUDIO_SOUND_FILTER: &str =
-    "highpass=f=85,afftdn=nf=-25,acompressor=threshold=-20dB:ratio=3:attack=5:release=150,loudnorm=I=-14:TP=-1.5:LRA=11";
+    "highpass=f=80,afftdn=nf=-28,acompressor=threshold=-20dB:ratio=2.5:attack=8:release=180,loudnorm=I=-14:TP=-1.5:LRA=11";
+pub const CINEMA_SOUND_FILTER: &str = "loudnorm=I=-14:TP=-1.5:LRA=13";
 
 pub fn spawn_ffmpeg_encoder(
     fps: u32,

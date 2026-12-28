@@ -399,10 +399,12 @@
       await cm.loadMedia();
     }
 
-    // Hydrate transcript, silences & hard scene cuts (for cut-aware camera reframing)
+    // Hydrate transcript, silences, hard scene cuts & editorial Content Map
     S.segments = project.segments || [];
     S.silences = project.silences || [];
     S.sceneCuts = project.scene_cuts || [];
+    S.contentMap = project.content_map || null;
+    renderContentMap(S.contentMap, project);
     S.words = [];
     S.segments.forEach((sg, si) => (sg.words || []).forEach((w) => S.words.push({ ...w, si, id: S.words.length })));
 
@@ -574,7 +576,7 @@
         let tr = await (await fetch(API + '/api/transcribe', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ project_id: pid, language: document.getElementById('lang')?.value || 'bulgarian', wait_secs: 25 }),
+          body: JSON.stringify({ project_id: pid, language: document.getElementById('lang')?.value || 'auto', wait_secs: 25 }),
         })).json();
         job = tr.job;
         while (job && job.status === 'running') {
@@ -613,30 +615,52 @@
     loadProject: loadProjectFromServer,
   };
 
-  /* ---------- Custom Accent Color Switcher (persisted in localStorage) ---------- */
-  function wireAccentSwatches() {
-    const wrap = document.getElementById('themeSwatches');
-    if (!wrap) return;
-    const apply = (c, cs) => {
-      document.documentElement.style.setProperty('--mint', c);
-      document.documentElement.style.setProperty('--mintS', cs || c);
-      wrap.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.accent === c));
+  /* ---------- Material 3 Content Map Renderer ---------- */
+  function renderContentMap(cm, project) {
+    const card = document.getElementById('contentMapCard');
+    if (!card) return;
+    if (!cm) { card.hidden = true; card.innerHTML = ''; return; }
+    card.hidden = false;
+    const fmtT = (s) => { s = Math.max(0, Math.floor(+s || 0)); const m = Math.floor(s / 60), x = s % 60; return `${m}:${String(x).padStart(2, '0')}`; };
+    const esc = (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const chips = [];
+    if (cm.genre) chips.push(cm.genre);
+    if (project?.language) chips.push(project.language);
+    if (project?.scene_cuts?.length) chips.push(`${project.scene_cuts.length} scene cuts`);
+    if (project?.hype_peaks?.length) chips.push(`${project.hype_peaks.length} hype peaks`);
+    const chaps = Array.isArray(cm.chapters) ? cm.chapters : [];
+    card.innerHTML = `
+      <div class="cmap-head">
+        <div><strong style="font:600 15px 'Inter Tight',sans-serif">Editorial Video Understanding</strong>${cm.audience_appeal ? `<div style="font-size:13px;color:var(--soft);margin-top:2px">${esc(cm.audience_appeal)}</div>` : ''}</div>
+        <div class="cmap-chips">${chips.map((x) => `<span class="cmap-chip">${esc(x)}</span>`).join('')}</div>
+      </div>
+      ${cm.summary ? `<p style="margin:0;font-size:14px;line-height:1.5">${esc(cm.summary)}</p>` : ''}
+      ${chaps.length ? `<div class="cmap-chaps">${chaps.slice(0, 8).map((ch) => `<div class="cmap-ch"><b>${esc(ch.title || ch.topic || 'Chapter')}</b><small>${fmtT(ch.start)}–${fmtT(ch.end)}${ch.energy ? ' · ' + esc(ch.energy) : ''}</small>${ch.notes ? `<div style="margin-top:3px;color:var(--soft)">${esc(ch.notes)}</div>` : ''}</div>`).join('')}</div>` : ''}
+    `;
+  }
+
+  /* ---------- Material 3 Light / Dark Theme Toggle + Default ClipityClopity Watermark ---------- */
+  function wireM3Theme() {
+    const btn = document.getElementById('m3ThemeBtn');
+    const apply = (mode) => {
+      if (mode === 'light' || mode === 'dark') document.documentElement.dataset.theme = mode;
+      else delete document.documentElement.dataset.theme;
+      if (btn) btn.textContent = mode === 'dark' ? '☀ Light' : mode === 'light' ? '☾ Dark' : '◐ Auto';
     };
-    try {
-      const saved = JSON.parse(localStorage.getItem('clipstudio-accent') || 'null');
-      if (saved?.c) apply(saved.c, saved.cs);
-    } catch {}
-    wrap.querySelectorAll('button').forEach((b) => {
-      b.onclick = () => {
-        const c = b.dataset.accent, cs = b.dataset.accentS;
-        apply(c, cs);
-        try { localStorage.setItem('clipstudio-accent', JSON.stringify({ c, cs })); } catch {}
+    const saved = localStorage.getItem('clipity-theme') || '';
+    apply(saved);
+    if (btn) {
+      btn.onclick = () => {
+        const cur = document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+        const next = cur === 'dark' ? 'light' : 'dark';
+        apply(next);
+        try { localStorage.setItem('clipity-theme', next); } catch {}
       };
-    });
+    }
   }
 
   addEventListener('DOMContentLoaded', async () => {
-    wireAccentSwatches();
+    wireM3Theme();
     const health = await checkDaemon();
     if (!health) return;
 

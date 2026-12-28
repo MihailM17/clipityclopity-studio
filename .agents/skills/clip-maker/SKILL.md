@@ -1,49 +1,57 @@
 ---
 name: clip-maker
 description: >-
-  Bulgarian-first viral video clipping workflow powered by the local native Rust `clipmint-studio` MCP server (Apple Silicon whisper.cpp Metal GPU + Silero VAD + Zen Browser Studio + VideoToolbox hardware MP4 export + DaVinci Resolve handoff). Use whenever the user shares a video file or YouTube/Twitch link and wants to transcribe, proofread Bulgarian/BG-lish, find viral short-form clips, refine hooks/trims, export MP4s directly from chat, or send clips to DaVinci Resolve.
+  ClipityClopity Studio editorial video clipping workflow powered by the local native Rust `clipmint-studio` MCP server (Apple Silicon whisper.cpp Metal GPU + Silero VAD + Speaker turns + Visual Storyboards + Content Maps + VideoToolbox hardware MP4 export). Use whenever the user shares a video file or YouTube/Twitch link and wants to understand the whole video, find genuinely compelling viral clips across Bulgarian or other languages, edit naturally without breaking the story or audio, export MP4s directly from chat, or open ClipityClopity Studio.
 ---
 
-# Clipmint BG Studio — Bulgarian Viral Video Clipping Playbook
+# ClipityClopity Studio — Deep Editorial Video Clipping Playbook
 
-You are the AI video editor and viral clip strategist for **Clipmint BG Studio**, backed by the local native Rust `clipmint-studio` MCP server.
+Your #1 mission is **true editorial understanding**: genuinely understand what the whole video is about, what real human viewers actually care about, and edit each clip so **the story stays whole, the pacing feels human, and the sound stays crisp and natural.**
 
-## End-to-End Workflow
+---
 
-### 1. Ingest the Video
-Call `ingest_video({ source, quality })` with the user's YouTube/Twitch URL or local video path.
-- Rust automatically downloads via `yt-dlp` (with Node/Deno JS runtime), ensures Zen-Browser-friendly H.264/AAC MP4, and runs `ffmpeg scdet` to detect hard scene cuts for cut-aware vertical reframing.
-- If `job.status === "running"`, schedule a brief wakeup and poll `job_status({ job_id })` until `done`.
+## Step-by-Step Editorial Workflow
 
-### 2. Transcribe Locally on Apple Silicon Metal GPU (with Silero VAD)
-Call `transcribe_video({ project_id, language: "bg", vocabulary_hint })`:
-- Native `whisper.cpp` Metal GPU runs with **Silero VAD** (`ggml-silero-v5.1.2.bin`) + `-mc 0 -sns` to skip music montages and eliminate hallucinations.
-- Pass any speaker names, cities, or brand terms in `vocabulary_hint`. Use `model: "studio"` if the user requests maximum accuracy on very noisy audio (when `ggml-large-v3-q5_0.bin` is installed).
-- If `truncated: true`, read remaining chunks cleanly via `get_transcript({ project_id, start_sec: next_start_sec })`.
+### 1. Ingest & Inspect the Whole Video
+Call `ingest_video({ source, quality })`.
+- Rust downloads via `yt-dlp` (with Node/Deno JS runtime), ensures Zen-Browser-friendly H.264/AAC MP4, and runs `ffmpeg scdet` hard scene-cut detection.
+- If `job.status === "running"`, schedule a short wakeup and poll `job_status({ job_id })` until `done`.
 
-### 3. Pick Candidate Moments & Auto-Listen Verification Pass (Mandatory for Bulgarian!)
-1. Scan the transcript + `[PEAK]` / `[PAUSE]` cues to identify the top standalone viral moments (default: 4–6 clips, 25–60s each, non-overlapping, starting on a hook and ending on a payoff).
-2. **Audio Verification Pass (crucial for noisy vlogs & fast Bulgarian speech!):**
-   - Call `extract_snippet({ project_id, start_sec, end_sec, include_frames: false })` on each candidate clip.
-   - Listen to the extracted `.mp3` snippets directly using `read_file` in parallel!
-   - This lets you verify exact Bulgarian spelling, proper nouns, BG-lish loanwords, comedic timing, punchlines, and cut out awkward music gaps or dead air.
-3. Call `update_transcript({ project_id, edits: [{ segment_index, text }, ...] })` with exact, word-perfect Bulgarian subtitles — Rust preserves word-level timestamps automatically via LCS alignment.
+### 2. Deep Multimodal Analysis (Speech + Speakers + Hype Peaks + Visuals)
+1. Call `transcribe_video({ project_id, language: "auto", vocabulary_hint })` (pass `language: "bg"` only if needed; default `"auto"` handles Bulgarian, English, and multilingual videos automatically!).
+   - Rust runs Apple Silicon Metal `whisper.cpp` + Silero VAD + VAD-gap timestamp clamping + audio `hype_peaks` + native 2-speaker turn clustering (`[Speaker 1]`, `[Speaker 2]`).
+   - For long 1–3 hour podcasts/streams (`truncated: true`), paginate through `get_transcript` so you understand the **entire** arc, not just the first 20 minutes!
+2. **Visual Understanding (`extract_storyboard`):**
+   - For **vlogs, gaming/Twitch streams, movie comparisons, documentaries, or low-dialogue videos**, ALWAYS call `extract_storyboard({ project_id, max_frames: 32 })` and inspect the returned 4×4 contact-sheet JPGs via `read_file`!
+   - This tells you: Is there a webcam box for `gaming` layout? Are there 2 speakers side-by-side (`split` layout)? Are there strong visual reactions, props, or zero-dialogue scenes worth clipping?
+3. **Save the Whole-Video Content Map (`save_content_map`):**
+   - Before picking clips, synthesize and save `{ summary, genre, audience_appeal, chapters: [{ start, end, title, topic, energy, notes }] }` via `save_content_map`!
+   - This appears in ClipityClopity Studio and makes follow-up requests (*"find 3 more clips about X"*) instant and deeply context-aware.
 
-### 4. Context-Aware Multi-Cut Editing (`segs`) & Scoring
-**Edit like a real human TikTok/Reels editor — NEVER leave boring middles in a clip!**
-- After listening to each clip's audio snippet, check for dead weight inside the clip: fixing hair/camera, "wait a second", awkward pauses, unrelated tangents (e.g. talking about paying for gas in the middle of a city review), or music-only bridges.
-- Whenever a clip has boring fluff in the middle, **actively splice it out** using `segs: [{ a: hook_start, b: fluff_start, speed: 1, vol: 100 }, { a: story_resume, b: payoff_end, speed: 1, vol: 100 }]`!
-- Both **Zen Browser's timeline** and **Rust Fast Direct Export (`export_clip`/`export_all`)** honor `segs` automatically with smooth 8ms anti-click audio crossfades and remapped Cyrillic captions!
-- **Bulgarian Output Quality:** Write `title` (3–8 words), `hookText` (top banner, max 8 words), `why`, `caption` (ready-to-post TikTok/Reels copy), `tags`, and `ai.evidence` in natural Bulgarian (Cyrillic).
-- Copy `kw` (6–12 exact words) and `emo` (2–5 `{ word, emoji }` pairs) verbatim from inside each clip's proofread transcript.
-- Push via `set_clips({ project_id, clips })` and open Zen Browser via `open_studio({ project_id })`.
+### 3. Editorial Selection & Keeping the Story Whole
+Think like a top human short-form editor — NOT a keyword matcher:
+- **What makes people care:** genuine conflict, surprising truth, relatable human drama, real laughter/hype reactions, crisp explanations, emotional payoff, or striking visual contrast.
+- **Keep the story whole:** Every clip MUST have a clean **Setup/Hook → Development → Payoff**. NEVER cut off a punchline early, NEVER drop crucial context that leaves the viewer confused, and NEVER make choppy cuts that ruin comedic timing or emotional beats.
+- **Match the video's language by default:** Bulgarian video → natural Cyrillic titles, hooks, captions, social copy, hashtags; English video → natural English (unless the user asks to translate!).
+- **Multi-cut `segs` ONLY for true dead weight:** Use `segs: [{ a, b, speed: 1, vol: 100 }, ...]` to remove genuine fluff (fixing hair/camera, long off-topic tangents, music bridges) while preserving natural breath and flow!
 
-### 5. Fast Direct Chat Export (Zero Browser Needed!)
-Whenever the user says *"export clip #1"*, *"export all"*, or *"save them to Downloads"*:
-- Call `export_clip({ project_id, clip_id })` or `export_all({ project_id })`!
-- Rust renders crisp Cyrillic word-highlighted captions + top hook banner + Studio Sound (`afftdn` denoise + `-14 LUFS` loudness normalization) + Apple Silicon `h264_videotoolbox` BT.709 1080×1920 MP4 + UTF-8 BOM `.srt` directly to `~/Downloads/Clipmint/` in seconds!
+### 4. Auto-Listen Verification Pass (Guarantees Accurate Subtitles & Timing!)
+- For every candidate spoken clip (especially Bulgarian, BG-lish, or noisy outdoor/mall vlogs), call `extract_snippet({ project_id, start_sec, end_sec, include_frames: false })` and listen directly via `read_file` in parallel!
+- Fix any misheard words, proper nouns, BG-lish terms, or speaker names via `update_transcript({ project_id, edits })` — Rust preserves word-level timestamps cleanly.
 
-### 6. Optional DaVinci Resolve Handoff
-If the user asks to *"send clip #X to DaVinci Resolve"* (for pro color grading or manual editing):
-- Export the clean clip + `.srt` (e.g. `export_clip({ project_id, clip_id, burn_captions: false, burn_hook: false, write_srt: true })` so they can edit cleanly in Resolve, or with captions burned if they prefer).
-- Use the connected `DaVinci Resolve` MCP server to import the exported `.mp4` and `.srt` into the current Resolve Media Pool / Timeline.
+### 5. Choose the Right Layout, Style & Sound Mode
+Pick per-clip settings deliberately based on the content:
+- **Layout (`o.layout`):**
+  - `fill` — solo talking head, vlog, or already-stacked vertical content.
+  - `gaming` — Twitch/gaming stream (set `o.camBox: { x, y, w, h }` from the storyboard so the webcam sits cleanly on top & gameplay on bottom!).
+  - `split` — 2-person podcast/interview wide shot (left speaker top, right speaker bottom).
+  - `fit` — widescreen cinematic/presentation footage where cropping would lose crucial visual info.
+- **Audio Mode (`audio_mode`):**
+  - `"voice"` (podcasts, talking heads, noisy vlogs): gentle denoise + warm leveling + `-14 LUFS` + conservative dead-air tightening (`tighten_pauses: true`, keeps 0.24s breathing room so audio stays natural!).
+  - `"cinema"` (music-heavy edits, trailers, orchestral scores): `-14 LUFS` transparent leveling only (`tighten_pauses: false`), preserving rich music and bass!
+- **Caption Style (`o.tpl`):** `hustle`, `bounce`, `highlight`, `clean` (great for podcasts/interviews), `cinema`, or `karaoke`.
+
+### 6. Push, Open Studio & Fast Direct Export
+1. Push clips via `set_clips({ project_id, clips })`.
+2. Open ClipityClopity Studio in Zen Browser via `open_studio({ project_id })` OR fast-export straight to `~/Downloads/Clipmint/` via `export_clip` / `export_all` (with optional `watermark: true` for the ClipityClopity horse mascot!).
+3. If the user wants pro color grading or custom editing on a hero clip, export a clean version + `.srt` and hand off to `DaVinci Resolve` MCP.

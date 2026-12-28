@@ -633,6 +633,23 @@ async function trackAll() {
 }
 
 async function trackClip(c, f) {
+  // Fast native Apple Neural Engine Vision tracking (faces + B-roll attention saliency + shot-by-shot fill/fit!)
+  if (S.projectId && window.ClipmintStudioBridge?.visionTrack) {
+    try {
+      const vis = await window.ClipmintStudioBridge.visionTrack(S.projectId, c.start, c.end);
+      if (vis && Array.isArray(vis.points) && vis.points.length) {
+        c.track = vis.points.map((p) => ({ t: p.t, x: p.x, y: p.y, kind: p.kind, cut: !!p.cut }));
+        c.shots = Array.isArray(vis.shots) ? vis.shots : [];
+        const facePts = vis.points.filter((p) => p.kind === 'face').length;
+        const multiPts = vis.points.filter((p) => p.wide_multi).length;
+        c.faceRatio = facePts / vis.points.length;
+        c.faces2 = multiPts / vis.points.length;
+        c.trackSrc = 'vision';
+        c.cam = null;
+        return;
+      }
+    } catch {}
+  }
   const vA = $('vA'), cw = 256, ch = Math.round(256 * S.vh / S.vw);
   const cv = document.createElement('canvas'); cv.width = cw; cv.height = ch;
   const cx = cv.getContext('2d', { willReadFrequently: true });
@@ -701,9 +718,19 @@ function findCam(faces, nSamples) {
   const w = clamp(fw * 3.4, 0.14, 0.5), h = clamp(w * ar * 9 / 16, 0.1, 0.6);
   return { x: clamp(fx - w / 2, 0, 1 - w), y: clamp(fy - h * 0.45, 0, 1 - h), w, h, auto: true };
 }
-function trackLabel(c) { if (c.cam && c.o.layout !== 'fill' && c.o.layout !== 'fit') return 'Reframed · webcam + gameplay'; return c.trackSrc === 'face' ? (c.faces2 > 0.5 ? 'Reframed · two speakers' : 'Reframed · speaker tracked') : 'Reframed · motion tracked'; }
+function trackLabel(c) {
+  if (c.cam && c.o.layout !== 'fill' && c.o.layout !== 'fit') return 'Reframed · webcam + gameplay';
+  if (c.trackSrc === 'vision') {
+    const hasFit = (c.shots || []).some((s) => s.layout === 'fit');
+    const hasFill = (c.shots || []).some((s) => s.layout === 'fill');
+    if (hasFit && hasFill) return 'Vision · smart fill/fit + B-roll';
+    return c.faceRatio > 0.35 ? 'Vision · face + B-roll tracked' : 'Vision · B-roll content tracked';
+  }
+  return c.trackSrc === 'face' ? (c.faces2 > 0.5 ? 'Reframed · two speakers' : 'Reframed · speaker tracked') : 'Reframed · motion tracked';
+}
 function trackNote(c) {
-  if (!c.track) return 'Analyzing speakers…';
+  if (!c.track) return 'Analyzing shots & B-roll…';
+  if (c.trackSrc === 'vision') return 'Apple Vision tracks faces, B-roll focal subjects, and auto-switches fill/fit on wide shots & text.';
   return c.trackSrc === 'face' ? (c.faces2 > 0.5 ? 'AI found two speakers — Auto uses split screen.' : 'AI is following the main speaker.') : 'No faces found — following on-screen motion.';
 }
 function trackAt(arr, t, key) {
@@ -759,12 +786,13 @@ function editPlan(c) {
     // measured silences (needs the audio pass); fall back to gaps between words
     const sil = S.silences || [];
     if (sil.length) {
-      for (const [a, b] of sil) if (b > c.start && a < c.end && b - a > 0.4) cuts.push([Math.max(c.start, a + 0.12), Math.min(c.end, b - 0.08)]);
+      // Conservative dead-air tightening (> 0.78s silences only, keeping a natural 0.24s breathing cushion)
+      for (const [a, b] of sil) if (b > c.start && a < c.end && b - a > 0.78) cuts.push([Math.max(c.start, a + 0.24), Math.min(c.end, b - 0.22)]);
     } else {
       let prevEnd = c.start;
       for (const w of S.words) {
         if (w.e <= c.start || w.s >= c.end) continue;
-        if (w.s - prevEnd > 0.45) cuts.push([prevEnd + 0.12, w.s - 0.06]);
+        if (w.s - prevEnd > 0.80) cuts.push([prevEnd + 0.24, w.s - 0.20]);
         prevEnd = Math.max(prevEnd, w.e);
       }
     }
@@ -789,29 +817,38 @@ function editPlan(c) {
   const keptT = (t) => t - cuts.filter(([x, y]) => y <= t).reduce((a2, [x, y]) => a2 + (y - x), 0) - c.start;
   const kept = pieces.reduce((a2, p) => a2 + (p.b - p.a) / p.speed, 0);
   const zs = c.o.zoomStyle, sl = c.o.sfxLevel;
-  // 1) punch-ins on the strongest lines: about one per 8 s of finished clip, never in the hook, 4 s apart
+  // Collect all visual/editorial cut boundaries so zooms NEVER slam right before or right after a cut!
+  const allCutTimes = [c.start, c.end];
+  for (const [x, y] of cuts) { allCutTimes.push(x, y); }
+  for (const sg of c.segs) { allCutTimes.push(sg.a, sg.b); }
+  for (const sc of (S.sceneCuts || [])) { if (sc > c.start && sc < c.end) allCutTimes.push(sc); }
+  const nearAnyCut = (t0, t1) => allCutTimes.some((ct) => (ct > t0 - 0.65 && ct < t1 + 1.35));
+
+  // 1) gentle filmic punch-ins on the strongest beats: well away from cuts & hook, smooth 1.06x
   if (zs !== 'off') {
     const cand = [];
     for (const g of groups) for (const w of g.ws) {
-      if (!w.kw || w.s - c.start < 1.6 || c.end - w.s < 1.2) continue;
+      if (!w.kw || w.s - c.start < 3.4 || c.end - w.s < 2.4) continue;
+      const until = Math.min(c.end - 1.4, g.e + 0.65);
+      if (until <= w.s + 0.6 || nearAnyCut(w.s, until)) continue;
       const n = norm(w.w); let sc = 1;
       if (/\d/.test(n) || /^(money|million|never|secret|truth|biggest|worst|best|double|doubled|free)$/.test(n)) sc += 2;
       if (/[!?.]$/.test(w.w)) sc += 1;
       if (g.ws.length <= 3) sc += 0.5;
-      cand.push({ w, g, sc });
+      cand.push({ w, g, sc, until });
     }
     cand.sort((x, y) => y.sc - x.sc);
-    const max = Math.max(1, Math.round(kept / 8)), picked = [];
-    for (const k of cand) { if (picked.length >= max) break; if (picked.some((p2) => Math.abs(p2.w.s - k.w.s) < 4)) continue; picked.push(k); }
-    for (const k of picked) fx.push({ kind: 'punch', t: k.w.s - 0.05, until: Math.min(c.end, k.g.e + 0.5), z: 1.12, label: `Punch-in on “${k.w.w.replace(/[^\p{L}\p{N}$%']/gu, '')}”`, sfx: sl === 'off' ? null : (/\d|\$|money|cash|price/i.test(k.w.w) ? 'ding' : 'impact') });
+    const max = Math.max(1, Math.round(kept / 12)), picked = [];
+    for (const k of cand) { if (picked.length >= max) break; if (picked.some((p2) => Math.abs(p2.w.s - k.w.s) < 7)) continue; picked.push(k); }
+    for (const k of picked) fx.push({ kind: 'punch', t: k.w.s - 0.12, until: k.until, z: 1.06, label: `Gentle punch-in on “${k.w.w.replace(/[^\p{L}\p{N}$%']/gu, '')}”`, sfx: sl === 'off' ? null : (/\d|\$|money|cash|price/i.test(k.w.w) ? 'ding' : 'impact') });
   }
-  // 2) zoom cuts: every jump cut toggles the framing so the cut reads as intentional (OpusClip-style)
+  // 2) gentle stepped zoom cuts on real jump cuts (never right near the clip end)
   if (zs === 'smart' && cuts.length) {
     let state = false, last = -9;
     for (const [, y] of cuts) {
-      if (y - last < 1.8 || y >= c.end - 0.3) continue;
+      if (y - last < 3.0 || y >= c.end - 1.5) continue;
       state = !state; last = y;
-      fx.push({ kind: 'zoomcut', t: y, z: state ? 1.07 : 1.0, label: state ? 'Zoom cut (in)' : 'Zoom cut (out)', sfx: sl === 'punchy' ? 'swish' : null });
+      fx.push({ kind: 'zoomcut', t: y, z: state ? 1.045 : 1.0, label: state ? 'Zoom cut (in)' : 'Zoom cut (out)', sfx: sl === 'punchy' ? 'swish' : null });
     }
   }
   // 3) emoji pops (quiet) and one soft swish under the hook title
@@ -835,34 +872,50 @@ function zoomAt(c, t) {
   let z = 1;
   for (const e of p.fx) {
     if (!e.on) continue;
-    if (e.kind === 'zoomcut' && e.t <= t) z = e.z;            // stepped framing between cuts
+    if (e.kind === 'zoomcut' && e.t <= t) z = e.z;
   }
   for (const e of p.fx) {
-    if (!e.on || e.kind !== 'punch' || t < e.t || t >= e.until + 0.45) continue;
-    const kIn = easeOut((t - e.t) / 0.28), kOut = 1 - easeInOut((t - e.until) / 0.45);
+    if (!e.on || e.kind !== 'punch' || t < e.t || t >= e.until + 0.75) continue;
+    // Smooth cinematic 0.65s ease-in-out punch & 0.75s ease-out (zero jarring whip-zoom!)
+    const kIn = easeInOut((t - e.t) / 0.65), kOut = 1 - easeInOut((t - e.until) / 0.75);
     z *= 1 + (e.z - 1) * kIn * (t > e.until ? kOut : 1);
   }
   return z;
 }
 
 function drawFrame(ctx, v, c, t, W, H, opt = {}) {
-  const o = c.o, tr = transAt(c, t), zoom = (o.zoom / 100) * zoomAt(c, t) * (tr && tr.type === 'zoom' ? 1 + 0.18 * (1 - easeOut(tr.k)) : 1);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  const o = c.o, tr = transAt(c, t), zoom = (o.zoom / 100) * zoomAt(c, t) * (tr && tr.type === 'zoom' ? 1 + 0.06 * (1 - easeInOut(tr.k)) : 1);
   ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
-  ctx.save(); ctx.filter = lookFilter(o) + (tr && tr.type === 'whip' ? ` blur(${Math.round(14 * (1 - tr.k))}px)` : '');
-  if (tr && tr.type === 'whip') ctx.translate(W * 0.18 * (1 - easeOut(tr.k)), 0);
+  ctx.save(); ctx.filter = lookFilter(o) + (tr && tr.type === 'whip' ? ` blur(${Math.round(10 * (1 - tr.k))}px)` : '');
+  if (tr && tr.type === 'whip') ctx.translate(W * 0.14 * (1 - easeOut(tr.k)), 0);
   let layout = o.layout;
-  if (layout === 'auto') layout = o.aspect === '16:9' ? 'fit' : (c.cam && o.trackMode === 'face' ? 'gaming' : c.faces2 > 0.5 && o.trackMode === 'face' ? 'split' : 'fill');
+  if (layout === 'auto') {
+    if (o.aspect === '16:9') layout = 'fit';
+    else if (c.cam && o.trackMode === 'face') layout = 'gaming';
+    else if (c.shots && c.shots.length && o.trackMode === 'face') {
+      const sh = c.shots.find((s) => t >= s.start - 0.05 && t <= s.end + 0.05);
+      layout = sh ? sh.layout : 'fill';
+    } else {
+      layout = c.faces2 > 0.5 && o.trackMode === 'face' ? 'split' : 'fill';
+    }
+  }
   const vw = v.videoWidth || S.vw, vh = v.videoHeight || S.vh;
   let x = 0.5, y = 0.45;
-  if (o.trackMode === 'face' && c.track) { x = trackAt(c.track, t, 'x'); y = clamp(trackAt(c.track, t, 'y'), 0.3, 0.6); }
+  if (o.trackMode === 'face' && c.track) { x = trackAt(c.track, t, 'x'); y = clamp(trackAt(c.track, t, 'y'), 0.25, 0.62); }
   else if (o.trackMode === 'manual') x = o.manualX;
   if (layout === 'fit' || (vw / vh) <= (W / H) * 1.02) {
-    blurC.width = 64; blurC.height = Math.round(64 * H / W);
-    const b = blurC.getContext('2d'); b.drawImage(v, 0, 0, blurC.width, blurC.height);
-    ctx.save(); ctx.filter = 'blur(18px) brightness(0.55)'; ctx.drawImage(blurC, -W * 0.1, -H * 0.1, W * 1.2, H * 1.2); ctx.restore();
-    const s = Math.min(W / vw, H / vh) * zoom, dw = vw * s, dh = vh * s;
+    // High-res 240px blurred BG canvas prevents blocky mosaic/banding artefacts during export zooms!
+    blurC.width = 240; blurC.height = Math.round(240 * H / W);
+    const b = blurC.getContext('2d'); b.imageSmoothingEnabled = true; b.imageSmoothingQuality = 'high';
+    b.drawImage(v, 0, 0, blurC.width, blurC.height);
+    ctx.save(); ctx.filter = 'blur(20px) brightness(0.56)'; ctx.drawImage(blurC, -W * 0.08, -H * 0.08, W * 1.16, H * 1.16); ctx.restore();
+    // Keep fit layout steady (no awkward box-zooming over wide book text / comparison frames)
+    const fitZoom = layout === 'fit' ? Math.min(1.03, zoom) : zoom;
+    const s = Math.min(W / vw, H / vh) * fitZoom, dw = vw * s, dh = vh * s;
     ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.clip();
-    ctx.drawImage(v, (W - dw) / 2 + (0.5 - x) * (dw - W) * (zoom > 1 ? 0.5 : 0), (H - dh) / 2, dw, dh);
+    ctx.drawImage(v, (W - dw) / 2, (H - dh) / 2, dw, dh);
     ctx.restore();
   } else if (layout === 'gaming') {
     // webcam on top, gameplay below (the classic streamer short)
@@ -874,10 +927,11 @@ function drawFrame(ctx, v, c, t, W, H, opt = {}) {
     const sc = gz >= 1 ? fillS * gz : fitS + (fillS - fitS) * clamp((gz - 0.6) / 0.4, 0, 1); // below 100: show more of the screen
     const dw = vw * sc, dh = vh * sc;
     ctx.save(); ctx.beginPath(); ctx.rect(0, top, W, gh); ctx.clip();
-    if (dw < W - 1 || dh < gh - 1) { // fill the gaps with a soft blurred copy
-      blurC.width = 64; blurC.height = Math.round(64 * gh / W);
-      blurC.getContext('2d').drawImage(v, 0, 0, blurC.width, blurC.height);
-      ctx.save(); ctx.filter = 'blur(18px) brightness(0.5)'; ctx.drawImage(blurC, -W * 0.1, top - gh * 0.1, W * 1.2, gh * 1.2); ctx.restore();
+    if (dw < W - 1 || dh < gh - 1) { // fill the gaps with a smooth 240px blurred copy (no banding)
+      blurC.width = 240; blurC.height = Math.round(240 * gh / W);
+      const gb = blurC.getContext('2d'); gb.imageSmoothingEnabled = true; gb.imageSmoothingQuality = 'high';
+      gb.drawImage(v, 0, 0, blurC.width, blurC.height);
+      ctx.save(); ctx.filter = 'blur(20px) brightness(0.5)'; ctx.drawImage(blurC, -W * 0.08, top - gh * 0.08, W * 1.16, gh * 1.16); ctx.restore();
     }
     const dx = dw > W ? clamp(W / 2 - (o.gameX ?? 0.5) * dw, W - dw, 0) : (W - dw) / 2;
     const dy = dh > gh ? top + (gh - dh) / 2 : top + (gh - dh) / 2;

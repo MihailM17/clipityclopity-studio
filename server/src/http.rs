@@ -1,7 +1,7 @@
 use crate::export::{export_stream_ws, save_export_srt, upload_export_audio};
 use crate::media::{
-    detect_scene_cuts, download_url, ensure_browser_playable, extract_audio_slice, extract_snippet,
-    extract_storyboard, resolve_bin,
+    analyze_clip_vision, detect_scene_cuts, download_url, ensure_browser_playable,
+    extract_audio_slice, extract_snippet, extract_storyboard, resolve_bin, resolve_vision_bin,
 };
 use crate::quick_export::{quick_export_clip, QuickExportOpts};
 use crate::store::{
@@ -27,7 +27,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tokio::sync::{broadcast, RwLock};
+use tokio::sync::{broadcast, RwLock, Semaphore};
 use tower_http::cors::CorsLayer;
 use tower_http::services::{ServeDir, ServeFile};
 use tower::ServiceExt;
@@ -67,6 +67,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/projects/:id/clips/:clip_id", patch(api_update_clip))
         .route("/api/projects/:id/snippet", post(api_extract_snippet))
         .route("/api/projects/:id/storyboard", post(api_extract_storyboard))
+        .route("/api/projects/:id/vision-track", post(api_vision_track))
         .route("/api/projects/:id/content-map", get(api_get_content_map).post(api_save_content_map))
         .route("/api/projects/:id/quick-export", post(api_quick_export))
         .route("/api/ingest", post(api_ingest))
@@ -120,6 +121,7 @@ async fn api_health() -> impl IntoResponse {
         "model_file": model_path.and_then(|p| p.file_name().map(|s| s.to_string_lossy().to_string())),
         "ffmpeg_ready": ffmpeg_ready,
         "ytdlp_ready": ytdlp_ready,
+        "vision_ready": resolve_vision_bin().is_some(),
         "projects_count": projects.len(),
     }))
 }
@@ -517,6 +519,41 @@ async fn api_extract_storyboard(
     }
 }
 
+#[derive(Debug, Deserialize)]
+struct VisionTrackBody {
+    start_sec: f64,
+    end_sec: f64,
+}
+
+async fn api_vision_track(
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<VisionTrackBody>,
+) -> impl IntoResponse {
+    let proj = match load_project(&id) {
+        Ok(p) => p,
+        Err(e) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "ok": false, "error": e.to_string() })),
+            )
+        }
+    };
+    match analyze_clip_vision(
+        Path::new(&proj.video_path),
+        body.start_sec,
+        body.end_sec,
+        &proj.scene_cuts,
+    )
+    .await
+    {
+        Ok(vis) => (StatusCode::OK, Json(json!({ "ok": true, "vision": vis }))),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": e.to_string() })),
+        ),
+    }
+}
+
 async fn api_get_content_map(AxumPath(id): AxumPath<String>) -> impl IntoResponse {
     let proj = match load_project(&id) {
         Ok(p) => p,
@@ -621,14 +658,32 @@ async fn api_quick_export(
         );
     }
 
-    let mut exported = Vec::new();
+    // Run up to 3 Apple Silicon VideoToolbox exports concurrently while preserving clip order!
+    let sem = Arc::new(Semaphore::new(3));
+    let mut set = tokio::task::JoinSet::new();
+    for (idx, cid) in targets.into_iter().enumerate() {
+        let permit_sem = sem.clone();
+        let pid = id.clone();
+        let web_root = state.web_root.clone();
+        let opts = body.opts.clone();
+        set.spawn(async move {
+            let _permit = permit_sem.acquire_owned().await;
+            let res = quick_export_clip(&pid, &cid, &web_root, &opts).await;
+            (idx, cid, res)
+        });
+    }
+
+    let mut indexed_ok = Vec::new();
     let mut errors = Vec::new();
-    for cid in targets {
-        match quick_export_clip(&id, &cid, &state.web_root, &body.opts).await {
-            Ok(res) => exported.push(res),
-            Err(e) => errors.push(json!({ "clip_id": cid, "error": e.to_string() })),
+    while let Some(joined) = set.join_next().await {
+        match joined {
+            Ok((idx, _cid, Ok(res))) => indexed_ok.push((idx, res)),
+            Ok((_idx, cid, Err(e))) => errors.push(json!({ "clip_id": cid, "error": e.to_string() })),
+            Err(e) => errors.push(json!({ "clip_id": "unknown", "error": e.to_string() })),
         }
     }
+    indexed_ok.sort_by_key(|(idx, _)| *idx);
+    let exported: Vec<_> = indexed_ok.into_iter().map(|(_, r)| r).collect();
 
     (
         StatusCode::OK,

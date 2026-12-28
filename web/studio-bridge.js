@@ -282,23 +282,27 @@
         fps,
         has_audio: true,
         studio_sound: c.o.studioSound !== false,
-        bitrate_mbps: 10,
+        bitrate_mbps: 14,
       }));
       await readyPromise;
 
-      // Prepare hidden video source (prefer FrameReader sequential WebCodecs decode if supported, else clean seek)
+      // Prepare hidden video source with high-quality resampling & clean seek flush (eliminates Firefox/Zen zoom artefacts!)
       const vX = cm.getExportVideo();
       const rc = document.createElement('canvas');
       rc.width = W; rc.height = H;
       const rctx = rc.getContext('2d', { alpha: false });
+      rctx.imageSmoothingEnabled = true;
+      rctx.imageSmoothingQuality = 'high';
       const pvCtx = cm.pv.getContext('2d');
 
       const t0 = performance.now();
       for (let i = 0; i < total; i++) {
         const tOut = i / fps;
         const tSrc = cm.outToSrc(c, tOut);
-        if (Math.abs(vX.currentTime - tSrc) > 0.45 / fps) {
+        if (Math.abs(vX.currentTime - tSrc) > 0.35 / fps) {
           await cm.seek(vX, tSrc);
+          // Let Gecko/Zen flush the newly decoded hardware video texture before canvas draw
+          await new Promise((r) => requestAnimationFrame(() => r()));
         }
         // Sync B-roll video overlays if any
         for (const ov of c.ov || []) {
@@ -311,7 +315,7 @@
           }
         }
         cm.drawFrame(rctx, vX, c, tSrc, W, H);
-        const jpegBlob = await new Promise((res) => rc.toBlob(res, 'image/jpeg', 0.94));
+        const jpegBlob = await new Promise((res) => rc.toBlob(res, 'image/jpeg', 0.97));
         const buf = await jpegBlob.arrayBuffer();
         ws.send(buf);
 
@@ -613,6 +617,17 @@
     },
     scheduleSave,
     loadProject: loadProjectFromServer,
+    visionTrack: async (projectId, startSec, endSec) => {
+      if (!daemonAlive) return null;
+      const r = await fetch(`${API}/api/projects/${projectId}/vision-track`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ start_sec: startSec, end_sec: endSec }),
+      });
+      if (!r.ok) return null;
+      const j = await r.json();
+      return j.ok ? j.vision : null;
+    },
   };
 
   /* ---------- Material 3 Content Map Renderer ---------- */

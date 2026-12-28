@@ -42,10 +42,11 @@ Think like a top human short-form editor — NOT a keyword matcher:
 ### 5. Choose the Right Layout, Style & Sound Mode
 Pick per-clip settings deliberately based on the content:
 - **Layout (`o.layout`):**
-  - `fill` — solo talking head, vlog, or already-stacked vertical content.
+  - `auto` *(v4 default!)* — Apple Neural Engine Vision (`clipity-vision`) automatically switches **shot-by-shot between `fill` and `fit`** inside each clip, locking onto faces on talking-head shots, **smoothly tracking B-roll focal subjects** (attention saliency), and flipping to full-frame `fit` whenever wide text/book quotes or wide 2-subject frames appear!
+  - `fill` — force full 9:16 vertical crop for every shot.
   - `gaming` — Twitch/gaming stream (set `o.camBox: { x, y, w, h }` from the storyboard so the webcam sits cleanly on top & gameplay on bottom!).
   - `split` — 2-person podcast/interview wide shot (left speaker top, right speaker bottom).
-  - `fit` — widescreen cinematic/presentation footage where cropping would lose crucial visual info.
+  - `fit` — force full 16:9 frame over fast blurred vertical background for the entire clip (best for pure side-by-side movie comparisons).
 - **Audio Mode (`audio_mode`):**
   - `"voice"` (podcasts, talking heads, noisy vlogs): gentle denoise + warm leveling + `-14 LUFS` + conservative dead-air tightening (`tighten_pauses: true`, keeps 0.24s breathing room so audio stays natural!).
   - `"cinema"` (music-heavy edits, trailers, orchestral scores): `-14 LUFS` transparent leveling only (`tighten_pauses: false`), preserving rich music and bass!

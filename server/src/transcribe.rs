@@ -143,6 +143,9 @@ pub async fn run_transcription(
             .arg("-of")
             .arg(&out_prefix)
             .args([
+                "-t", "6",
+                "-bs", "1",
+                "-bo", "1",
                 "-sns",
                 "--no-speech-thold", "0.65",
                 "--entropy-thold", "2.4",

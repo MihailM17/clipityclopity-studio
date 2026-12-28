@@ -532,6 +532,9 @@ fn draw_text_plain(
     }
 }
 
+/// Renders crisp, smooth vector-style stroked text with true rounded corners (`lineJoin: round`)
+/// and a soft blurred drop shadow by rasterizing the glyph alpha mask once and applying a
+/// sub-pixel circular dilation + separable box-blur shadow (zero blocky corners!).
 fn draw_text_stroked(
     img: &mut RgbaImage,
     font: &FontRef,
@@ -542,42 +545,168 @@ fn draw_text_stroked(
     fill: [u8; 3],
     stroke_r: i32,
 ) {
-    draw_text_plain(
-        img,
-        font,
-        text,
-        x_start,
-        baseline_y + (px * 0.08),
-        px,
-        [0, 0, 0],
-        0.45,
-    );
-    if stroke_r > 0 {
-        let step = (stroke_r / 2).max(1);
-        let r2 = (stroke_r * stroke_r) as f32;
-        let mut dy = -stroke_r;
-        while dy <= stroke_r {
-            let mut dx = -stroke_r;
-            while dx <= stroke_r {
-                let d2 = (dx * dx + dy * dy) as f32;
-                if d2 <= r2 && (dx != 0 || dy != 0) {
-                    draw_text_plain(
-                        img,
-                        font,
-                        text,
-                        x_start + dx as f32,
-                        baseline_y + dy as f32,
-                        px,
-                        [0, 0, 0],
-                        0.95,
-                    );
+    if stroke_r <= 0 {
+        draw_text_plain(img, font, text, x_start, baseline_y + (px * 0.06), px, [0, 0, 0], 0.45);
+        draw_text_plain(img, font, text, x_start, baseline_y, px, fill, 1.0);
+        return;
+    }
+
+    let scaled = font.as_scaled(PxScale::from(px));
+    let mut pen_x = x_start;
+    let mut prev = None;
+    let mut glyphs = Vec::new();
+    let mut min_x = i32::MAX;
+    let mut min_y = i32::MAX;
+    let mut max_x = i32::MIN;
+    let mut max_y = i32::MIN;
+
+    for ch in text.chars() {
+        let gid = scaled.glyph_id(ch);
+        if let Some(p) = prev {
+            pen_x += scaled.kern(p, gid);
+        }
+        let glyph =
+            gid.with_scale_and_position(PxScale::from(px), ab_glyph::point(pen_x, baseline_y));
+        if let Some(outlined) = font.outline_glyph(glyph) {
+            let bb = outlined.px_bounds();
+            min_x = min_x.min(bb.min.x.floor() as i32);
+            min_y = min_y.min(bb.min.y.floor() as i32);
+            max_x = max_x.max(bb.max.x.ceil() as i32);
+            max_y = max_y.max(bb.max.y.ceil() as i32);
+            glyphs.push(outlined);
+        }
+        pen_x += scaled.h_advance(gid);
+        prev = Some(gid);
+    }
+    if glyphs.is_empty() || max_x <= min_x || max_y <= min_y {
+        return;
+    }
+
+    let r = stroke_r.clamp(1, 14);
+    let sh_blur = ((px * 0.065).round() as i32).clamp(2, 8);
+    let sh_dy = ((px * 0.075).round() as i32).clamp(2, 10);
+    let pad = r + sh_blur + sh_dy + 2;
+
+    let ox = min_x - pad;
+    let oy = min_y - pad;
+    let bw = (max_x - min_x + pad * 2) as usize;
+    let bh = (max_y - min_y + pad * 2) as usize;
+
+    // 1. Rasterize glyph alpha coverage once into local buffer
+    let mut glyph_a = vec![0.0f32; bw * bh];
+    for g in &glyphs {
+        let bb = g.px_bounds();
+        let bx = bb.min.x as i32;
+        let by = bb.min.y as i32;
+        g.draw(|gx, gy, cov| {
+            let lx = bx + gx as i32 - ox;
+            let ly = by + gy as i32 - oy;
+            if lx >= 0 && ly >= 0 && (lx as usize) < bw && (ly as usize) < bh {
+                let idx = (ly as usize) * bw + (lx as usize);
+                if cov > glyph_a[idx] {
+                    glyph_a[idx] = cov;
                 }
-                dx += step;
             }
-            dy += step;
+        });
+    }
+
+    // 2. Smooth circular anti-aliased dilation (true rounded corners on every letter!)
+    let rf = r as f32;
+    let mut disk: Vec<(i32, i32, f32)> = Vec::new();
+    let ri = r + 1;
+    for dy in -ri..=ri {
+        for dx in -ri..=ri {
+            let d = ((dx * dx + dy * dy) as f32).sqrt();
+            if d <= rf + 0.75 {
+                let edge_w = (rf + 0.75 - d).clamp(0.0, 1.0);
+                disk.push((dx, dy, edge_w));
+            }
         }
     }
-    draw_text_plain(img, font, text, x_start, baseline_y, px, fill, 1.0);
+
+    let mut stroke_a = vec![0.0f32; bw * bh];
+    for y in 0..bh {
+        let row = y * bw;
+        for x in 0..bw {
+            let a = glyph_a[row + x];
+            if a <= 0.01 {
+                continue;
+            }
+            for &(dx, dy, ew) in &disk {
+                let nx = x as i32 + dx;
+                let ny = y as i32 + dy;
+                if nx >= 0 && ny >= 0 && (nx as usize) < bw && (ny as usize) < bh {
+                    let v = (a * ew).min(1.0);
+                    let ni = (ny as usize) * bw + (nx as usize);
+                    if v > stroke_a[ni] {
+                        stroke_a[ni] = v;
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Soft 2-pass separable box blur over stroke mask for natural drop shadow
+    let mut tmp = vec![0.0f32; bw * bh];
+    let mut shadow_a = vec![0.0f32; bw * bh];
+    let br = sh_blur as usize;
+    let win = (br * 2 + 1) as f32;
+    for y in 0..bh {
+        let row = y * bw;
+        for x in 0..bw {
+            let mut sum = 0.0f32;
+            let x0 = x.saturating_sub(br);
+            let x1 = (x + br).min(bw - 1);
+            for xx in x0..=x1 {
+                sum += stroke_a[row + xx];
+            }
+            tmp[row + x] = sum / win;
+        }
+    }
+    for y in 0..bh {
+        let row = y * bw;
+        let y0 = y.saturating_sub(br);
+        let y1 = (y + br).min(bh - 1);
+        for x in 0..bw {
+            let mut sum = 0.0f32;
+            for yy in y0..=y1 {
+                sum += tmp[yy * bw + x];
+            }
+            shadow_a[row + x] = sum / win;
+        }
+    }
+
+    // 4. Composite: soft drop shadow -> smooth rounded black outline -> crisp glyph fill
+    for y in 0..bh {
+        let row = y * bw;
+        let iy = oy + y as i32;
+        for x in 0..bw {
+            let sa = shadow_a[row + x];
+            if sa > 0.01 {
+                blend_px(img, ox + x as i32, iy + sh_dy, [0, 0, 0], sa * 0.45);
+            }
+        }
+    }
+    for y in 0..bh {
+        let row = y * bw;
+        let iy = oy + y as i32;
+        for x in 0..bw {
+            let oa = stroke_a[row + x];
+            if oa > 0.01 {
+                blend_px(img, ox + x as i32, iy, [0, 0, 0], oa * 0.96);
+            }
+        }
+    }
+    for y in 0..bh {
+        let row = y * bw;
+        let iy = oy + y as i32;
+        for x in 0..bw {
+            let ga = glyph_a[row + x];
+            if ga > 0.005 {
+                blend_px(img, ox + x as i32, iy, fill, ga);
+            }
+        }
+    }
 }
 
 fn wrap_lines(font: &FontRef, text: &str, px: f32, max_w: f32) -> Vec<String> {

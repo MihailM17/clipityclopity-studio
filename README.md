@@ -1,70 +1,166 @@
-# ClipityClopity Studio (v4)
+<div align="center">
 
-A **multilingual, Bulgarian-first, Apple-Silicon-accelerated AI editorial clipping studio** — forked from [`bennettc1213/clipmint-app`](https://github.com/bennettc1213/clipmint-app) (MIT License) with **Electron and Python completely removed**, rebuilt around a single native **Rust** binary (`clipmint-studio`) + a 153 KB native **Apple Neural Engine Vision** tracker (`clipity-vision`) acting as both a **15-tool MCP Server** and a minimal **Google Material 3** Studio UI for **Zen Browser**.
+<img src="web/icons/clipityclopity-logo.png" alt="ClipityClopity Studio" width="112" style="border-radius: 24px;" />
+
+# ClipityClopity Studio
+
+**A local, Apple-Silicon-native AI editorial clipping studio for Bulgarian & multilingual creators.**  
+*Zero Electron · Zero Python · Zero Monthly SaaS Fees · 100% Local on Your Mac*
+
+<p>
+  <img src="https://img.shields.io/badge/macOS-Apple%20Silicon-5f0c15?style=for-the-badge&logo=apple&logoColor=fbf1e0" alt="Apple Silicon" />
+  <img src="https://img.shields.io/badge/Rust-Native%20Server%20%2B%20MCP-8e1b24?style=for-the-badge&logo=rust&logoColor=fbf1e0" alt="Rust" />
+  <img src="https://img.shields.io/badge/Swift-Apple%20Vision%20ANE-5f0c15?style=for-the-badge&logo=swift&logoColor=fbf1e0" alt="Apple Vision" />
+  <img src="https://img.shields.io/badge/Whisper.cpp-Metal%20GPU-2b1b1c?style=for-the-badge&logoColor=fbf1e0" alt="Metal GPU" />
+  <img src="https://img.shields.io/badge/License-MIT-fbf1e0?style=for-the-badge&labelColor=5f0c15" alt="MIT License" />
+</p>
+
+<p>
+  <a href="#-highlights">Highlights</a> &nbsp;·&nbsp;
+  <a href="#-architecture">Architecture</a> &nbsp;·&nbsp;
+  <a href="#-benchmarks">Benchmarks</a> &nbsp;·&nbsp;
+  <a href="#-quick-start">Quick Start</a> &nbsp;·&nbsp;
+  <a href="#-mcp-integration">MCP Setup</a>
+</p>
+
+<br />
+
+<img src="docs/showcase-strip.jpg" alt="ClipityClopity Studio — Apple Vision Shot-by-Shot Reframing Showcase" width="100%" />
+
+</div>
 
 ---
 
-## What Makes v3 Different
+## Why ClipityClopity Studio?
 
-- **Whole-Video Editorial Understanding (Not Blind Keyword Clipping):**
-  - **Auto-Language Detection (Bulgarian + English + Multilingual):** Uses Apple Silicon Metal GPU `whisper.cpp` (`ggml-large-v3-turbo-q8_0.bin`) + **Silero VAD** (`ggml-silero-v5.1.2.bin`) defaulting to `auto` language detection so captions and hooks match the spoken language naturally (with instant Bulgarian/English translation on request).
-  - **Built-In Visual Storyboards (`extract_storyboard`):** Generates fast 4×4 contact-sheet JPGs covering the whole video so the AI actually *sees* framing, webcam/gameplay layouts, reactions, and visual reveals.
-  - **Saved Content Map (`save_content_map` / `get_content_map`):** Builds and saves a structured chapter-by-chapter understanding of the whole video (summary, genre, audience appeal, chapters) and displays it cleanly in the Material 3 Studio UI.
-  - **Audio Hype Peaks & Speaker Turns:** Native Rust acoustic energy peak detection (`hype_peaks`) and 2-speaker turn clustering (`[Speaker 1]` / `[Speaker 2]`) highlight genuine laugh/reaction moments and back-and-forth podcast exchanges.
-- **Story-Preserving Editing & Natural Sound:**
-  - **Context-Aware Multi-Cut Splicing (`segs`):** Removes dead middles or tangents with 8 ms anti-click crossfades while keeping the full narrative arc (`setup → tension → payoff`) intact.
-  - **Natural Dead-Air Tightening:** Trims only awkwardly long silences (`> 0.78 s`) while keeping a natural `0.24 s` human breathing cushion so cuts never clip consonant tails or sound robotic.
-  - **Content-Aware Audio Modes (`voice` / `cinema` / `raw`):** Gentle studio voice polish for talking-head/podcasts (`highpass + light afftdn + smooth compression + -14 LUFS`), or clean loudness-only `cinema` mastering for movies/music/gameplay.
-- **Apple Neural Engine Vision Reframing (`server/swift/clipity-vision.swift`):**
-  - **Automatic Shot-by-Shot `fill ↔ fit` Switching (`layout: "auto"`):** Talking-head and single-subject shots fill the full 9:16 vertical screen, while wide highlighted book excerpts, slides, and wide 2-subject frames automatically switch to full-frame `fit` over a cinema-blurred background — inside the exact same clip!
-  - **Content-Aware B-Roll Camera Tracking:** Uses macOS Vision `VNDetectFaceRectanglesRequest` + `VNGenerateAttentionBasedSaliencyImageRequest` + `VNRecognizeTextRequest` (~1.8 s/clip on Apple Neural Engine) to smoothly track faces AND visual focal subjects on B-roll shots (cars, props, animals, food, action) in both Rust export and the Zen Browser editor.
-- **2×–5× Faster Parallel Pipeline (`export_clip` / `export_all`):**
-  - **3-Way Parallel Hardware Export:** Runs up to 3 Apple Silicon `h264_videotoolbox` (14 Mbps, BT.709) + `-hwaccel videotoolbox` decode pipelines concurrently, paired with 1/16th-resolution fast blurred backgrounds and multi-core parallel caption PNG rendering.
-  - **Faster Transcription & Hardware Scene Scan:** `whisper-cli` tuned for M-series Performance cores (`-t 6 -bs 1 -bo 1`), `fps=4` VideoToolbox `scdet` scene scanning, relative hype-peak detection, and solo-speaker guardrails.
-  - **4 Explicit Layouts + Auto Smart Mode:** `auto` (Apple Vision shot-by-shot `fill ↔ fit` + B-roll tracking), `fill`, `gaming`, `split`, and `fit`.
-  - **6 Offline Cyrillic + Latin Caption Presets:** `hustle`, `bounce`, `highlight`, `clean` (static bold `PTSans-Bold`), `cinema`, and `karaoke`, plus optional ClipityClopity horse silhouette watermark.
-- **Artefact-Free Web Editor Zooms:** Smooth `1.06×` filmic punch-ins blocked near scene/jump cuts, `240px` high-quality blur canvas, `imageSmoothingQuality = 'high'`, Gecko frame-flush sync, and `14 Mbps` / `0.97` JPEG hardware export.
-- **Minimal Google Material 3 UI ("ClipityClopity Studio"):**
-  - Custom Material 3 tonal palette seeded from ClipityClopity's deep burgundy (`#5f0c15`) and warm cream (`#fbf1e0`), Light/Dark theme toggle, Content Map card, speaker pills in the transcript drawer, TikTok/Reels safe-zone overlay, and Zen Browser WYSIWYG `OfflineAudioContext` + WebSocket hardware export.
-- **Pure Native Rust (Zero Electron, Zero Python):** A single ~5.9 MB binary exposing **15 MCP tools**: `ingest_video`, `transcribe_video`, `job_status`, `get_transcript`, `extract_snippet`, `extract_storyboard`, `save_content_map`, `get_content_map`, `update_transcript`, `set_clips`, `update_clip`, `open_studio`, `export_clip`, `export_all`, and `list_projects`.
+Most AI clippers blindly slice transcripts by keywords, chop wide visuals in half, mangle Bulgarian & "BG-lish" speech, and charge monthly per-minute fees.
+
+**ClipityClopity Studio** is built as a single **~5.9 MB native Rust binary** paired with a **153 KB Apple Neural Engine Vision tracker** (`clipity-vision`) and a minimal **Google Material 3** Studio UI for **Zen Browser**. It lets an AI editor (via **15 MCP tools**) understand the *entire* video — speech, speakers, hype peaks, and visual storyboards — before cutting a single frame.
 
 ---
 
-## Requirements (macOS Apple Silicon)
+## ✨ Highlights
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🧠 Whole-Video Editorial Brain</h3>
+      <ul>
+        <li><b>Auto-Language Metal GPU Transcription:</b> <code>whisper.cpp</code> (<code>large-v3-turbo-q8_0</code>) + Silero VAD with voiced-timeline word re-anchoring (zero drift across silences).</li>
+        <li><b>Visual Storyboards:</b> Built-in 4×4 contact-sheet generator so AI actually <i>sees</i> framing, reactions, webcam corners, and wide text.</li>
+        <li><b>Saved Content Map:</b> Structured chapter-by-chapter video understanding rendered cleanly in the Material 3 Studio UI.</li>
+        <li><b>Bulgarian-First NLP:</b> Offline Cyrillic typography, 80+ Cyrillic stem-to-emoji rules, hallucination filtering, and audio-snippet proofreading.</li>
+      </ul>
+    </td>
+    <td width="50%" valign="top">
+      <h3>🎬 Apple Vision Pro Reframing</h3>
+      <ul>
+        <li><b>Shot-by-Shot <code>fill ↔ fit</code> Switching:</b> Talking heads fill the 9:16 screen; wide book excerpts, slides, and 2-subject wide shots auto-switch to full-frame <code>fit</code> inside the same clip.</li>
+        <li><b>Content-Aware B-Roll Tracking:</b> Uses macOS Vision Attention Saliency on the Neural Engine to smoothly follow focal subjects (cars, props, food, action) when no faces are present.</li>
+        <li><b>Smooth Pop Captions:</b> Rounded anti-aliased outlines, soft blurred drop shadows, active-word gold pop scaling, and millisecond word sync.</li>
+        <li><b>Natural Sound Modes:</b> Gentle <code>voice</code> polish + 0.24s breathing-cushion silence tightening, or transparent <code>cinema</code> leveling for scores &amp; gameplay.</li>
+      </ul>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>⚡ Native Apple Silicon Speed</h3>
+      <ul>
+        <li><b>3-Way Parallel Hardware Export:</b> Encodes up to 3 concurrent 14 Mbps BT.709 <code>h264_videotoolbox</code> streams with <code>-hwaccel videotoolbox</code> decode.</li>
+        <li><b>Fast Cinema Blur &amp; Parallel PNGs:</b> 1/16th-res optical-quality background blur (~8× faster) + multi-core caption rendering.</li>
+        <li><b>Zero Electron, Zero Python:</b> Instant startup, tiny RAM footprint, zero dependency breakage.</li>
+      </ul>
+    </td>
+    <td width="50%" valign="top">
+      <h3>🎨 Minimal Material 3 Studio UI</h3>
+      <ul>
+        <li><b>Zen Browser / Gecko Native:</b> Offline-bundled Cyrillic fonts, <code>OfflineAudioContext</code> + WebSocket VideoToolbox export, and artefact-free filmic zooms blocked near cuts.</li>
+        <li><b>Live MCP Sync:</b> Edit clips from chat and watch the browser studio update instantaneously via WebSocket.</li>
+        <li><b>Brand Kit &amp; Safe Zones:</b> 1-click ClipityClopity horse watermark, TikTok/Reels/Shorts safe-zone ghost overlay, and Light/Dark M3 theme toggle.</li>
+      </ul>
+    </td>
+  </tr>
+</table>
+
+---
+
+## 🏗 Architecture
+
+```mermaid
+flowchart LR
+    A["YouTube / Twitch / Local Video"] --> B["Rust Ingest & Hardware scdet"]
+    B --> C["Metal GPU whisper.cpp + Silero VAD"]
+    B --> D["4×4 Visual Storyboards"]
+    C --> E["15-Tool MCP Server"]
+    D --> E
+    E --> F["Content Map + Editorial Cuts"]
+    F --> G["Apple Vision ANE Tracker<br/>(Faces · B-Roll Saliency · Wide Text)"]
+    G --> H["3-Way Parallel VideoToolbox Export<br/>(1080×1920 BT.709 MP4 + UTF-8 SRT)"]
+    F <-->|"Live WebSocket"| I["Material 3 Studio UI<br/>(Zen Browser)"]
+```
+
+---
+
+## ⏱ Benchmarks
+
+Measured live on an **Apple MacBook Pro (M2 Pro, 16 GB RAM)** processing a real 21.5-minute 1080p video essay:
+
+| Stage | Performance | Notes |
+| :--- | :---: | :--- |
+| **Apple Vision Shot + B-Roll Analysis** | **~1.8s** / 60s clip | Native Swift `VNDetectFace` + `VNGenerateAttentionBasedSaliency` + `VNRecognizeText` |
+| **Single Vertical Clip Export (Pop + Smart `fill/fit`)** | **~11.0s** / 53s clip | 1080×1920 H.264 VideoToolbox (14 Mbps BT.709) + AAC + smooth rounded captions + watermark |
+| **Batch Export (5 Full Clips, 5.4 min total)** | **~53.2s** wall time | 3-way parallel Apple Silicon media engines (~6× real-time effective throughput) |
+| **Hardware Scene-Cut Scan (21.5 min 1080p)** | **~2–3s** | `-hwaccel videotoolbox` + `fps=4,scale=320:-2,scdet` |
+
+---
+
+## 🚀 Quick Start
+
+### 1. Prerequisites (macOS Apple Silicon)
 
 ```bash
 brew install ffmpeg yt-dlp deno whisper-cpp node
 ```
 
-Rust toolchain (`rustc` / `cargo`) via [rustup](https://rustup.rs).
+Make sure you have [Rust (`cargo`)](https://rustup.rs) and Xcode Command Line Tools (`swiftc`).
 
----
-
-## Build & Setup
+### 2. Build Both Native Binaries & Download Models
 
 ```bash
-# 1. Build the native Rust MCP & Studio binary + Apple Vision Neural Engine tracker
+# Build the native Rust MCP + Studio binary (~5.9 MB)
 cd server && cargo build --release
+
+# Build the native Apple Neural Engine Vision tracker (~153 KB)
 swiftc -O swift/clipity-vision.swift -o target/release/clipity-vision
 
-# 2. Download Whisper large-v3-turbo-q8_0 (~834 MB) + Silero VAD (~864 KB) into ~/.clipmint-bg/models/
+# Download Whisper large-v3-turbo-q8_0 (~834 MB) + Silero VAD (~864 KB) into ~/.clipmint-bg/models/
 ./target/release/clipmint-studio setup
+```
 
-# 3. Run unit & hardware VideoToolbox export tests
+### 3. Run Verification Tests
+
+```bash
+# Rust unit tests + real VideoToolbox BT.709 MP4 export test
 cargo test
+
+# Bulgarian NLP test suite
 cd .. && node --test tests/bg-nlp.test.mjs
 ```
 
-### Launching Standalone Studio UI
-Double-click `scripts/start-studio.command` or run:
+### 4. Launch ClipityClopity Studio
+
+Double-click [`scripts/start-studio.command`](scripts/start-studio.command) or run:
 
 ```bash
 ./server/target/release/clipmint-studio serve --port 4317 --web-root ./web
 open http://127.0.0.1:4317/
 ```
 
-### Connecting as an MCP Server (e.g. Antigravity)
-Add to `~/.gemini/config/mcp_config.json`:
+---
+
+## 🔌 MCP Integration
+
+Connect `clipmint-studio` to Google Antigravity (or any MCP-compatible assistant) by adding this entry to `~/.gemini/config/mcp_config.json`:
 
 ```json
 {
@@ -80,10 +176,42 @@ Add to `~/.gemini/config/mcp_config.json`:
 }
 ```
 
+<details>
+<summary><b>View all 15 exposed MCP tools</b></summary>
+
+| Tool | Purpose |
+| :--- | :--- |
+| `ingest_video` | Download YouTube/Twitch URL or import local video + hardware scene-cut scan |
+| `transcribe_video` | Metal GPU `whisper.cpp` (auto-language) + Silero VAD + hype peaks + speaker turns |
+| `job_status` | Poll background ingest/transcribe jobs |
+| `get_transcript` | Paginated transcript with word timestamps, speakers, and energy peaks |
+| `extract_snippet` | Extract short MP3 + frames to listen & visually verify tricky words/moments |
+| `extract_storyboard` | Generate 4×4 contact-sheet JPGs covering the whole video |
+| `save_content_map` | Save whole-video editorial summary, genre, audience appeal, and chapters |
+| `get_content_map` | Retrieve saved Content Map + project analysis metadata |
+| `update_transcript` | Proofread subtitle text while preserving word-level timestamps via LCS diff |
+| `set_clips` | Push whole-story clips (including multi-cut `segs` splices) + live Studio sync |
+| `update_clip` | Patch a single clip's timing, hook, caption style, or layout live |
+| `open_studio` | Open the project directly in Zen Browser / default browser |
+| `export_clip` | Direct Rust hardware MP4 + `.srt` export (`auto`/`fill`/`fit`/`gaming`/`split`) |
+| `export_all` | 3-way parallel hardware batch export of all project clips to `~/Downloads/Clipmint/` |
+| `list_projects` | List all saved local Studio projects |
+
+</details>
+
+<details>
+<summary><b>Layouts, Caption Presets &amp; Audio Modes</b></summary>
+
+- **Layouts:** `auto` *(Apple Vision shot-by-shot `fill ↔ fit` + B-roll tracking)* · `fill` · `fit` · `gaming` *(webcam top + gameplay bottom)* · `split` *(2-speaker stacked)*
+- **Caption Presets:** `pop` / `hustle` *(default — bold Montserrat Black + smooth rounded outline + gold active pop)* · `bounce` · `highlight` · `clean` · `cinema` · `karaoke`
+- **Audio Modes:** `voice` *(gentle denoise + smooth leveling + -14 LUFS + natural silence tightening)* · `cinema` *(-14 LUFS transparent loudness for movie scores/gameplay)* · `raw`
+
+</details>
+
 ---
 
-## Credits & License
+## 📄 Credits & License
 
 Forked from [`bennettc1213/clipmint-app`](https://github.com/bennettc1213/clipmint-app) by Bennett Church ([BencStudio](https://www.youtube.com/@BencStudio)).  
-Third-party components and OFL Cyrillic fonts are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).  
-Licensed under the **MIT License** — see [LICENSE](LICENSE).
+Third-party libraries and bundled OFL Cyrillic fonts are documented in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).  
+Released under the **MIT License** — see [LICENSE](LICENSE).

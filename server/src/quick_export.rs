@@ -686,7 +686,8 @@ fn draw_caption_group(
             }
         })
         .collect();
-    let space = measure_text(font, " ", px).max(px * 0.30);
+    let pop_pad = if preset.active_pop > 1.01 { px * 0.12 } else { 0.0 };
+    let space = measure_text(font, " ", px).max(px * 0.30) + pop_pad;
 
     let mut lines: Vec<Vec<usize>> = Vec::new();
     let mut cur = Vec::new();
@@ -718,7 +719,8 @@ fn draw_caption_group(
         px *= max_w / widest;
     }
 
-    let space = measure_text(font, " ", px).max(px * 0.30);
+    let pop_pad = if preset.active_pop > 1.01 { px * 0.12 } else { 0.0 };
+    let space = measure_text(font, " ", px).max(px * 0.30) + pop_pad;
     let lh = px * 1.24;
     let cy = (h as f32) * y_ratio;
     let scaled = font.as_scaled(PxScale::from(px));
@@ -1212,11 +1214,21 @@ pub async fn quick_export_clip(
                                 }
                             }
                             if has_caps {
-                                if let Some(g) = grps.iter().find(|g| *tm >= g.start && *tm < g.end + 0.35) {
+                                // Switch cleanly to the next group at its exact start time (never let previous group linger +0.35s over it!)
+                                let active_grp = grps.iter().enumerate().find(|(gi, g)| {
+                                    let next_s = grps.get(gi + 1).map(|n| n.start).unwrap_or(g.end + 0.45);
+                                    let win_end = (g.end + 0.35).min(next_s);
+                                    *tm >= g.start && *tm < win_end
+                                }).map(|(_, g)| g);
+                                if let Some(g) = active_grp {
+                                    // Highlight the exact word being spoken right now (or hold last spoken word until next starts)
                                     let active = g
                                         .words
                                         .iter()
-                                        .position(|w| *tm >= w.start && *tm <= w.end + 0.04);
+                                        .enumerate()
+                                        .rev()
+                                        .find(|(_, w)| *tm >= w.start - 0.015)
+                                        .map(|(i, _)| i);
                                     draw_caption_group(
                                         &mut img,
                                         cap_f,

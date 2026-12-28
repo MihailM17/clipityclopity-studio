@@ -217,7 +217,7 @@ pub async fn run_transcription(
         }
     }
 
-    let mut segments = parse_whisper_json(&raw_json);
+    let mut segments = parse_whisper_json(&raw_json, &silences);
     clamp_vad_stretched_segments(&mut segments, &silences);
     mark_energy_peaks(&mut segments, &energy);
     assign_speakers_from_samples(&samples, &mut segments);
@@ -401,8 +401,159 @@ pub fn merge_whisper_tokens(tokens: &[RawToken], seg_start: f64, seg_end: f64) -
     words
 }
 
+/// Remaps raw `whisper-cli --vad` token timestamps onto the segment's real voiced timeline `[seg_s, seg_e]`.
+/// `whisper-cli --vad` remaps segment `offsets` back to original audio time, but leaves token `offsets`
+/// on the VAD-compressed clock (which drifts behind by every earlier skipped silence!). Mapping tokens
+/// proportionally across the segment's actual non-silent voiced intervals restores millisecond-accurate pacing
+/// AND prevents internal silences from smearing words across pauses.
+pub fn reanchor_tokens_to_voiced_timeline(
+    tokens: &mut [RawToken],
+    seg_s: f64,
+    seg_e: f64,
+    silences: &[[f64; 2]],
+) {
+    if tokens.is_empty() || seg_e <= seg_s + 0.02 {
+        return;
+    }
+    let tok_min = tokens
+        .iter()
+        .map(|t| t.start)
+        .fold(f64::INFINITY, f64::min);
+    let tok_max = tokens
+        .iter()
+        .map(|t| t.end.max(t.start))
+        .fold(f64::NEG_INFINITY, f64::max);
+    let tok_span = tok_max - tok_min;
+    if !tok_min.is_finite() || !tok_max.is_finite() {
+        return;
+    }
+
+    // Build actual voiced sub-intervals inside [seg_s, seg_e] by subtracting internal silences >= 0.45s
+    let mut voiced: Vec<(f64, f64)> = Vec::new();
+    let mut cursor = seg_s;
+    for &[sa, sb] in silences {
+        if sb <= seg_s + 0.12 || sa >= seg_e - 0.12 {
+            continue;
+        }
+        let a = sa.max(cursor);
+        let b = sb.min(seg_e);
+        if b - a >= 0.45 {
+            if a > cursor + 0.08 {
+                voiced.push((cursor, a));
+            }
+            cursor = b;
+        }
+    }
+    if seg_e > cursor + 0.08 {
+        voiced.push((cursor, seg_e));
+    }
+    if voiced.is_empty() {
+        voiced.push((seg_s, seg_e));
+    }
+
+    let has_internal_silence = voiced.len() > 1;
+    let needs_remap = has_internal_silence
+        || tok_min < seg_s - 0.12
+        || tok_max > seg_e + 0.12
+        || (seg_e - seg_s > 0.6 && tok_span < (seg_e - seg_s) * 0.45);
+    if !needs_remap {
+        return;
+    }
+
+    let total_voiced: f64 = voiced.iter().map(|(a, b)| b - a).sum();
+    if total_voiced <= 0.02 {
+        return;
+    }
+
+    // Helper: map normalized position u in [0, 1] onto the cumulative voiced intervals.
+    // `is_start`: at an exact boundary between voiced intervals, a token's start jumps forward
+    // to the NEXT voiced interval, while a token's end stays at the PREVIOUS voiced interval!
+    let map_u = |u: f64, is_start: bool| -> f64 {
+        let target = u.clamp(0.0, 1.0) * total_voiced;
+        let mut acc = 0.0;
+        for (idx, &(a, b)) in voiced.iter().enumerate() {
+            let len = b - a;
+            let is_last = idx + 1 == voiced.len();
+            let in_this = if is_last {
+                true
+            } else if is_start {
+                target < acc + len - 1e-6
+            } else {
+                target <= acc + len + 1e-6
+            };
+            if in_this {
+                return a + (target - acc).clamp(0.0, len);
+            }
+            acc += len;
+        }
+        voiced.last().unwrap().1
+    };
+
+    // If there is a single clean internal silence (2 voiced parts), check if a sentence-ending
+    // punctuation token ('.', '?', '!') sits near the proportional split — if so, align the two
+    // sentences cleanly to the two voiced halves so no word ever straddles a silent chapter break!
+    if voiced.len() == 2 && tok_span > 0.05 && tokens.len() >= 4 {
+        let target_ratio = (voiced[0].1 - voiced[0].0) / total_voiced;
+        let mut best_split: Option<(usize, f64)> = None;
+        for (i, tk) in tokens.iter().enumerate() {
+            if i == 0 || i + 1 >= tokens.len() {
+                continue;
+            }
+            let tr = tk.text.trim();
+            if tr.ends_with('.') || tr.ends_with('?') || tr.ends_with('!') {
+                let u = (tk.end.max(tk.start) - tok_min) / tok_span;
+                let dist = (u - target_ratio).abs();
+                if dist < 0.25 && best_split.map(|(_, d)| dist < d).unwrap_or(true) {
+                    best_split = Some((i + 1, dist));
+                }
+            }
+        }
+        if let Some((split_idx, _)) = best_split {
+            let (left, right) = tokens.split_at_mut(split_idx);
+            let map_slice = |slice: &mut [RawToken], va: f64, vb: f64| {
+                let smin = slice.iter().map(|t| t.start).fold(f64::INFINITY, f64::min);
+                let smax = slice.iter().map(|t| t.end.max(t.start)).fold(f64::NEG_INFINITY, f64::max);
+                let sspan = (smax - smin).max(1e-4);
+                let vlen = (vb - va).max(0.05);
+                for tk in slice.iter_mut() {
+                    let u0 = ((tk.start - smin) / sspan).clamp(0.0, 1.0);
+                    let u1 = ((tk.end.max(tk.start) - smin) / sspan).clamp(0.0, 1.0);
+                    tk.start = va + u0 * vlen;
+                    tk.end = (va + u1 * vlen).max(tk.start + 0.02);
+                }
+            };
+            map_slice(left, voiced[0].0, voiced[0].1);
+            map_slice(right, voiced[1].0, voiced[1].1);
+            return;
+        }
+    }
+
+    if tok_span > 0.05 {
+        for tk in tokens.iter_mut() {
+            let u0 = (tk.start - tok_min) / tok_span;
+            let u1 = (tk.end.max(tk.start) - tok_min) / tok_span;
+            tk.start = map_u(u0, true);
+            tk.end = map_u(u1, false).max(tk.start + 0.02);
+        }
+    } else {
+        // Fallback: weight by character length across voiced intervals
+        let total_chars: f64 = tokens
+            .iter()
+            .map(|t| t.text.trim().chars().count().max(1) as f64)
+            .sum::<f64>()
+            .max(1.0);
+        let mut c_acc = 0.0;
+        for tk in tokens.iter_mut() {
+            let w = tk.text.trim().chars().count().max(1) as f64;
+            tk.start = map_u(c_acc / total_chars, true);
+            c_acc += w;
+            tk.end = map_u(c_acc / total_chars, false).max(tk.start + 0.02);
+        }
+    }
+}
+
 /// Parses `whisper-cli -ojf` full JSON format into clean word-aligned Segments.
-pub fn parse_whisper_json(raw: &Value) -> Vec<Segment> {
+pub fn parse_whisper_json(raw: &Value, silences: &[[f64; 2]]) -> Vec<Segment> {
     let mut out: Vec<Segment> = Vec::new();
     let Some(items) = raw["transcription"].as_array() else {
         return out;
@@ -427,9 +578,9 @@ pub fn parse_whisper_json(raw: &Value) -> Vec<Segment> {
                 let from_ms = tk["offsets"]["from"].as_f64().unwrap_or(seg_s * 1000.0);
                 let to_ms = tk["offsets"]["to"].as_f64().unwrap_or(from_ms + 80.0);
                 let dtw_ms = tk["t_dtw"].as_f64().unwrap_or(-1.0);
-                // Use DTW timestamp when valid (>= 0) for sharper word alignment
-                let s = if dtw_ms >= 0.0 {
-                    (dtw_ms / 1000.0).clamp(seg_s, seg_e)
+                // Use DTW timestamp only when valid AND close to token offsets; otherwise keep real token offsets
+                let s = if dtw_ms >= 0.0 && (dtw_ms - from_ms).abs() < 800.0 {
+                    dtw_ms / 1000.0
                 } else {
                     from_ms / 1000.0
                 };
@@ -442,6 +593,7 @@ pub fn parse_whisper_json(raw: &Value) -> Vec<Segment> {
             }
         }
 
+        reanchor_tokens_to_voiced_timeline(&mut raw_tokens, seg_s, seg_e, silences);
         let mut words = merge_whisper_tokens(&raw_tokens, seg_s, seg_e);
 
         // If loop collapsing changed text noticeably or tokens were empty, spread words evenly
@@ -683,10 +835,40 @@ mod tests {
                 }
             ]
         });
-        let segs = parse_whisper_json(&raw);
+        let segs = parse_whisper_json(&raw, &[]);
         assert_eq!(segs.len(), 1);
         assert_eq!(segs[0].text, "Това е най-важният урок.");
         assert_eq!(segs[0].words.len(), 4);
         assert_eq!(segs[0].words[2].w, "най-важният");
+    }
+
+    #[test]
+    fn test_reanchor_vad_shifted_tokens_across_internal_silence() {
+        // Real whisper-cli --vad case: segment is 871.4..877.4 with a 2.0s silence at 873.4..875.4,
+        // while tokens are 24s behind on the VAD-compressed clock (847.4..851.4 = 4.0s of speech).
+        let raw = json!({
+            "transcription": [{
+                "offsets": { "from": 871400, "to": 877400 },
+                "text": " old end. New start here",
+                "tokens": [
+                    { "text": " old", "offsets": { "from": 847400, "to": 848400 }, "t_dtw": -1 },
+                    { "text": " end.", "offsets": { "from": 848400, "to": 849400 }, "t_dtw": -1 },
+                    { "text": " New", "offsets": { "from": 849400, "to": 850000 }, "t_dtw": -1 },
+                    { "text": " start", "offsets": { "from": 850000, "to": 850700 }, "t_dtw": -1 },
+                    { "text": " here", "offsets": { "from": 850700, "to": 851400 }, "t_dtw": -1 }
+                ]
+            }]
+        });
+        let silences = [[873.4, 875.4]];
+        let segs = parse_whisper_json(&raw, &silences);
+        assert_eq!(segs.len(), 1);
+        let ws = &segs[0].words;
+        assert_eq!(ws.len(), 5);
+        // First 2 words map onto voiced part 1 (871.4..873.4)
+        assert!((ws[0].s - 871.4).abs() < 0.05);
+        assert!((ws[1].e - 873.4).abs() < 0.05);
+        // Next 3 words jump cleanly OVER the 2.0s silence onto voiced part 2 (875.4..877.4)!
+        assert!(ws[2].s >= 875.35, "expected 'New' after silence, got {}", ws[2].s);
+        assert!((ws[4].e - 877.4).abs() < 0.05);
     }
 }

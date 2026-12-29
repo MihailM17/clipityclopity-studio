@@ -96,7 +96,8 @@ header .wrap{display:flex;align-items:center;gap:14px;height:60px}
 .logo img.mascot{width:32px;height:32px;border-radius:10px;object-fit:cover;box-shadow:0 1px 4px #0003,0 0 0 1px color-mix(in srgb,var(--mint) 35%,transparent);transition:transform .35s var(--ease);flex:none}
 .logo:hover img.mascot{transform:scale(1.07) rotate(-4deg)}
 .logo .bgtag{font:600 10.5px Inter,sans-serif;letter-spacing:.04em;padding:3px 8px;border-radius:999px;background:var(--m3-cont);color:var(--m3-on-cont);margin-left:-2px}
-.m3-theme-btn{min-height:36px;height:36px;padding:0 12px;border-radius:999px;font-size:13px;background:var(--surface-hi);border-color:transparent;color:var(--ink);display:flex;align-items:center;gap:6px}
+.m3-theme-btn{min-height:36px;height:36px;padding:0 12px;border-radius:999px;font-size:13px;background:var(--surface-hi);border-color:transparent;color:var(--ink);display:flex;align-items:center;gap:6px;white-space:nowrap;flex:none}
+#newBtn{white-space:nowrap;flex:none}
 .m3-theme-btn:hover{background:var(--m3-cont);color:var(--m3-on-cont);border-color:transparent}
 .cmap-card{margin-bottom:20px;padding:18px 20px;border-radius:20px;background:var(--card);border:1px solid var(--line);display:grid;gap:10px}
 .cmap-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
@@ -115,7 +116,7 @@ header nav.mainnav{margin-left:28px;gap:2px;position:relative;overflow-x:auto;sc
 .mainnav button:disabled{opacity:.35;cursor:not-allowed}
 .mainnav .nind{position:absolute;top:50%;height:36px;transform:translateY(-50%);border-radius:999px;background:var(--m3-cont);transition:left .4s var(--ease),width .4s var(--ease);pointer-events:none}
 @media(max-width:1100px){header .wrap{height:auto;padding-block:8px;flex-wrap:wrap}header nav.mainnav{order:3;margin-left:0;width:100%}}
-.status{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--soft);border:0;background:none;min-height:36px;padding:0 6px}
+.status{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--soft);border:0;background:none;min-height:36px;padding:0 6px;white-space:nowrap;flex:none}
 .status::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--mint);box-shadow:0 0 0 0 var(--mint);animation:ping 2.4s infinite}
 @keyframes ping{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--mint) 60%,transparent)}70%,100%{box-shadow:0 0 0 7px transparent}}
 </style>

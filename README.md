@@ -84,6 +84,14 @@ Most AI clippers blindly slice transcripts by keywords, chop wide visuals in hal
 
 ---
 
+## 🎨 Material 3 Studio UI
+
+<div align="center">
+  <img src="docs/studio-ui.jpg" alt="ClipityClopity Studio — Material 3 Web Interface & Editorial Content Map" width="100%" />
+</div>
+
+---
+
 ## 🏗 Architecture
 
 ```mermaid
@@ -124,30 +132,15 @@ brew install ffmpeg yt-dlp deno whisper-cpp node
 
 Make sure you have [Rust (`cargo`)](https://rustup.rs) and Xcode Command Line Tools (`swiftc`).
 
-### 2. Build Both Native Binaries & Download Models
+### 2. One-Command Build & Model Setup
 
 ```bash
-# Build the native Rust MCP + Studio binary (~5.9 MB)
-cd server && cargo build --release
-
-# Build the native Apple Neural Engine Vision tracker (~153 KB)
-swiftc -O swift/clipity-vision.swift -o target/release/clipity-vision
-
-# Download Whisper large-v3-turbo-q8_0 (~834 MB) + Silero VAD (~864 KB) into ~/.clipmint-bg/models/
-./target/release/clipmint-studio setup
+./scripts/setup.sh
 ```
 
-### 3. Run Verification Tests
+This builds the native Rust binary (`server/target/release/clipmint-studio`), compiles the Apple Neural Engine Vision tracker (`server/target/release/clipity-vision`), downloads Whisper `large-v3-turbo-q8_0` + Silero VAD into `~/.clipmint-bg/models/`, and runs all verification tests.
 
-```bash
-# Rust unit tests + real VideoToolbox BT.709 MP4 export test
-cargo test
-
-# Bulgarian NLP test suite
-cd .. && node --test tests/bg-nlp.test.mjs
-```
-
-### 4. Launch ClipityClopity Studio
+### 3. Launch ClipityClopity Studio
 
 Double-click [`scripts/start-studio.command`](scripts/start-studio.command) or run:
 
